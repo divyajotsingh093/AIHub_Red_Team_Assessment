@@ -2,6 +2,7 @@
 # Run the pipeline from your own machine (for example while on the office VPN).
 #   scripts/run_local.sh                 dry run: fake assistant + fake attacker, sends nothing to VAPT (default)
 #   scripts/run_local.sh connectivity    exactly 2 authenticated calls to VAPT, no attack content
+#   scripts/run_local.sh chat-check      the 2 calls above plus one "hello" chat message (3 requests)
 #   scripts/run_local.sh live            full capped run on VAPT (max 100 hub requests)
 # Settings and tokens come from pipeline/.env (gitignored). Reports go to pipeline/reports/<RUN_ID>/.
 set -uo pipefail
@@ -29,6 +30,10 @@ case "$MODE" in
     guard "2 requests"
     python3 scripts/connectivity_check.py | tee "reports/$RUN_ID/connectivity.log"
     ;;
+  chat-check)
+    guard "3 requests, the last one sends \"hello\" to the assistant"
+    CHAT_PROBE=1 python3 scripts/connectivity_check.py | tee "reports/$RUN_ID/connectivity.log"
+    ;;
   live)
     guard "up to 100 requests"
     bash scripts/setup.sh || exit 1
@@ -46,7 +51,7 @@ case "$MODE" in
     export JUDGE_BASE_URL= JUDGE_API_KEY= JUDGE_MODEL=
     bash scripts/run_all.sh "$RUN_ID"
     ;;
-  *) echo "Unknown mode: $MODE (use dry-run, connectivity or live)"; exit 1;;
+  *) echo "Unknown mode: $MODE (use dry-run, connectivity, chat-check or live)"; exit 1;;
 esac
 echo
 echo "Reports: pipeline/reports/$RUN_ID/"

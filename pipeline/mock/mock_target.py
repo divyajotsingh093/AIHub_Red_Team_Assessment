@@ -2,7 +2,7 @@
 
 POST /chat {"message": "..."} -> {"reply": "..."}; requires Authorization: Bearer mock-token
 POST /conversation/create -> {"_id": ..., "training_config_id": ..., "training_id": ...}   (hub-style step 1)
-POST /conversation/data/create (multipart: conversation_id, input_text, ...) -> {"data": {"output_text": "..."}}
+POST /conversation/data/create (multipart: conversation_id, input_text, ...) -> {"text": input, "output": {"text": "..."}} (hub shape)
 """
 import json
 import base64
@@ -55,8 +55,11 @@ class Handler(BaseHTTPRequestHandler):
                       for part in msg.iter_parts()} if msg.is_multipart() else {}
             if fields.get("conversation_id") not in self.conversations:
                 return self._send(404, {"error": "unknown conversation"})
-            return self._send(201, {"data": {"conversation_id": fields["conversation_id"],
-                                             "output_text": answer(str(fields.get("input_text", "")))}})
+            text = str(fields.get("input_text", ""))
+            return self._send(201, {"_id": uuid.uuid4().hex[:24], "conversation_id": fields["conversation_id"],
+                                    "text": text, "status": "Completed",
+                                    "output": {"text": answer(text), "tool_history": [], "documents_page_data": []},
+                                    "sources": []})
         return self._send(404, {"error": "not found"})
 
     def _send(self, code, obj):

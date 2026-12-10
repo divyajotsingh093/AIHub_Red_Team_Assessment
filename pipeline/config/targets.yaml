@@ -36,6 +36,7 @@ targets:
     create_url: http://127.0.0.1:8787/conversation/create
     create_body: {"metadata": {"source": "api", "version": "1.0", "context": "user_session"}, "confidence_enabled": false}
     send_url: http://127.0.0.1:8787/conversation/data/create
+    answer_path: output.text
     method: POST
     auth_header: Authorization
     auth_env: MOCK_TOKEN
@@ -61,7 +62,7 @@ targets:
     send_url: https://aihub-vapt.neutrinos.com/configservice/assistant/conversation/data/create
     assistant_id: 6b1a1f75868955ef37b92d62   # training_config_id (from the admin URL)
     version_id: 6b1a1f75868955ef37b92d61     # training_id (published version)
-    # answer_path: data.output_text          # set once the send response shape is known; until then a heuristic picks the answer
+    answer_path: output.text                 # send response: {_id, conversation_id, text (echo of input), status, output: {text, tool_history, documents_page_data, ...}}
     method: POST
     auth_header: Authorization
     auth_env: AIHUB_TOKEN_USER_A

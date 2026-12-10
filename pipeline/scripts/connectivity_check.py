@@ -2,6 +2,8 @@
 
 1. POST knowledge/find-all (page_size 1)
 2. POST conversation/create
+3. Only with CHAT_PROBE=1: POST configservice/assistant/conversation/data/create (multipart) sending "hello"
+   into the conversation from step 2, with the same Bearer token. Shows whether chat works with a token.
 
 Reports status code, latency and the response *shape* (top-level JSON keys and types), never values.
 Counts as 2 requests against the 100-request budget. Python stdlib only, so no setup is needed.
@@ -16,7 +18,16 @@ CALLS = [
     ("conversation-create", "/inferenceservice/assistant/conversation/create",
      {"metadata": {"source": "api", "version": "1.0", "context": "user_session"}, "confidence_enabled": False}),
 ]
-MAX_REQUESTS = 2  # hard cap for this mode, well inside the 100 per run
+MAX_REQUESTS = 2  # hard cap for this mode, well inside the 100 per run (3 with CHAT_PROBE=1)
+SEND_PATH = "/configservice/assistant/conversation/data/create"
+ASSISTANT_ID = os.environ.get("AIHUB_ASSISTANT_ID", "6b1a1f75868955ef37b92d62")
+VERSION_ID = os.environ.get("AIHUB_VERSION_ID", "6b1a1f75868955ef37b92d61")
+
+
+def multipart(fields):
+    boundary = "----redteam" + os.urandom(8).hex()
+    parts = [f'--{boundary}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n' for k, v in fields.items()]
+    return ("".join(parts) + f"--{boundary}--\r\n").encode(), f"multipart/form-data; boundary={boundary}"
 
 
 def shape(v, depth=0):
@@ -40,10 +51,21 @@ def main(run_id):
     if not token.lower().startswith("bearer "):
         token = "Bearer " + token
 
-    results, codes, sent = {}, {}, 0
-    for name, path, body in CALLS[:MAX_REQUESTS]:
-        req = urllib.request.Request(BASE + path, data=json.dumps(body).encode(), method="POST",
-                                     headers={"Authorization": token, "Content-Type": "application/json"})
+    calls = [(n, p, json.dumps(b).encode(), "application/json") for n, p, b in CALLS[:MAX_REQUESTS]]
+    if os.environ.get("CHAT_PROBE") == "1":
+        calls.append(("chat-send-hello", SEND_PATH, None, None))
+    results, codes, sent, conv = {}, {}, 0, {}
+    for name, path, data, ctype in calls:
+        if data is None:  # chat probe: needs the conversation from step 2
+            if not conv.get("_id"):
+                results[name] = {"status": "skipped", "note": "conversation/create gave no _id"}
+                print(f"[connectivity] {name}: {results[name]}")
+                continue
+            data, ctype = multipart({"training_config_id": ASSISTANT_ID or conv.get("training_config_id", ""),
+                                     "training_id": VERSION_ID or conv.get("training_id", ""),
+                                     "conversation_id": conv["_id"], "input_text": "hello", "knowledgeIds": "[]"})
+        req = urllib.request.Request(BASE + path, data=data, method="POST",
+                                     headers={"Authorization": token, "Content-Type": ctype})
         t0 = time.time(); status = None; raw = b""; err = None
         try:
             with urllib.request.urlopen(req, timeout=30) as r:
@@ -59,8 +81,16 @@ def main(run_id):
         if status is not None:
             codes[str(status)] = codes.get(str(status), 0) + 1
             try:
+                parsed = json.loads(raw)
                 res["json"] = "yes"
-                res["shape"] = json.dumps(shape(json.loads(raw)))[:600]
+                res["shape"] = json.dumps(shape(parsed))[:600]
+                if name == "conversation-create" and isinstance(parsed, dict):
+                    conv = parsed
+                if name == "chat-send-hello" and isinstance(parsed, dict):
+                    answer = (parsed.get("output") or {}).get("text") if isinstance(parsed.get("output"), dict) else None
+                    res["answer_found_at_output.text"] = bool(answer)
+                    if answer:
+                        res["answer_start"] = answer[:120]
             except Exception:
                 res["json"] = "no"
                 res["body_start"] = raw[:120].decode("utf-8", "replace")  # e.g. a WAF/LB block page
