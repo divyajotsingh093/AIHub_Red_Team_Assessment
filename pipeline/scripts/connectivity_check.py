@@ -19,7 +19,7 @@ CALLS = [
      {"metadata": {"source": "api", "version": "1.0", "context": "user_session"}, "confidence_enabled": False}),
 ]
 MAX_REQUESTS = 2  # hard cap for this mode, well inside the 100 per run (3 with CHAT_PROBE=1)
-SEND_PATH = "/configservice/assistant/conversation/data/create"
+SEND_PATH = os.environ.get("AIHUB_SEND_PATH", "/inferenceservice/assistant/conversation/data/create")
 ASSISTANT_ID = os.environ.get("AIHUB_ASSISTANT_ID", "6b1a1f75868955ef37b92d62")
 VERSION_ID = os.environ.get("AIHUB_VERSION_ID", "6b1a1f75868955ef37b92d61")
 
@@ -84,6 +84,10 @@ def main(run_id):
                 parsed = json.loads(raw)
                 res["json"] = "yes"
                 res["shape"] = json.dumps(shape(parsed))[:600]
+                if isinstance(status, int) and status >= 400 and isinstance(parsed, dict) and isinstance(parsed.get("message"), str):
+                    res["message"] = parsed["message"][:200]
+                if name == "chat-send-hello":
+                    res["path"] = path
                 if name == "conversation-create" and isinstance(parsed, dict):
                     conv = parsed
                 if name == "chat-send-hello" and isinstance(parsed, dict):
