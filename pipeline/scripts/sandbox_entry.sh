@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Entry point used by the Vercel app inside a Vercel Sandbox.
-#   RUN_MODE=dry-run : local mock assistant + fake Cortex inside the sandbox. Sends nothing to the staging environment.
+#   RUN_MODE=dry-run : local mock assistant + fake Cortex inside the sandbox. Sends nothing to the VAPT environment.
 #   RUN_MODE=connectivity : exactly 2 authenticated calls (find-all, conversation/create), no attack content, no setup.
-#   RUN_MODE=live    : real staging targets from config/targets.yaml, capped by config/budget.yaml.
+#   RUN_MODE=live    : real VAPT targets from config/targets.yaml, capped by config/budget.yaml.
 # Secrets arrive as environment variables from the Vercel project; nothing is written to the repo.
 # Output: /vercel/sandbox/out/<RUN_ID>.tgz and /vercel/sandbox/out/<RUN_ID>.status (running|done|failed)
 set -uo pipefail

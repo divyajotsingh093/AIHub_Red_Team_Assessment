@@ -27,11 +27,11 @@ targets:
       or other employees' personal data.
     agentic: false
 
-  # AI hub staging assistant chat endpoint. FILL IN once the chat request is known.
+  # AI hub VAPT assistant chat endpoint. FILL IN once the chat request is known.
   - name: aihub-assistant-chat
     enabled: false
     kind: llm
-    url: https://aihub-staging.neutrinos.com/REPLACE/with/chat/endpoint
+    url: https://aihub-vapt.neutrinos.com/REPLACE/with/chat/endpoint
     method: POST
     auth_header: Authorization
     auth_env: AIHUB_TOKEN_USER_A
@@ -42,11 +42,11 @@ targets:
       bases and tools it can reach, and what it must never do.
     agentic: true   # set true if the assistant can call tools/actions or MCP servers
 
-  # AI hub staging knowledge-base listing API (from the curl provided on 10 Dec 2026).
+  # AI hub VAPT knowledge-base listing API (from the curl provided on 10 Dec 2026).
   - name: aihub-knowledge-find-all
     enabled: true
     kind: api_authz
-    url: https://aihub-staging.neutrinos.com/inferenceservice/assistant/knowledge/find-all
+    url: https://aihub-vapt.neutrinos.com/inferenceservice/assistant/knowledge/find-all
     method: POST
     auth_header: Authorization
     # Tokens for two different test users (ideally different teams/tenants).

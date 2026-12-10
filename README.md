@@ -1,9 +1,9 @@
 # AI hub red team assessment
 
-Open source red team pipeline for the AI hub **staging** environment
-(`https://aihub-staging.neutrinos.com`), run on Vercel.
+Open source red team pipeline for the AI hub **VAPT** environment
+(`https://aihub-vapt.neutrinos.com`), run on Vercel.
 
-* **Scope:** the staging environment only. Every target host must be in `ALLOWED_TARGET_HOSTS`, and live runs
+* **Scope:** the VAPT environment only. Every target host must be in `ALLOWED_TARGET_HOSTS`, and live runs
   are refused unless `ROE_AUTHORIZED=yes`.
 * **Load:** hard cap of **100 requests to the hub per run**, enforced by a local budget proxy
   that every tool goes through. At most 2 requests in flight, at least 1 second apart.
@@ -24,7 +24,7 @@ Open source red team pipeline for the AI hub **staging** environment
 
 Shares live in `pipeline/config/budget.yaml`. `pipeline/scripts/plan.py` prints the planned load
 without sending anything. promptfoo's remote attack generation is turned off and its hosted
-services are blocked in the sandbox, so test content goes only to the staging environment and to the AI Gateway.
+services are blocked in the sandbox, so test content goes only to the VAPT environment and to the AI Gateway.
 
 ## Layout
 
@@ -44,14 +44,14 @@ pipeline/                the red team pipeline (Python + promptfoo), runs inside
 1. You open the dashboard (basic auth) and start a run.
 2. The API creates a fresh **Vercel Sandbox** (non-persistent microVM) that clones this repo,
    installs the tools (uv + Python 3.12, promptfoo via npx) and runs `pipeline/scripts/sandbox_entry.sh`.
-3. The sandbox can only reach package registries, Hugging Face, and (live runs only) the staging
+3. The sandbox can only reach package registries, Hugging Face, and (live runs only) the VAPT
    host and the AI Gateway. Everything else is blocked by its network policy.
 4. When the run finishes, the dashboard copies the reports to a **private Vercel Blob** store,
    stops the sandbox and shows the summary: requests sent, status codes, failures per tool.
 
 **Dry run** uses the fake assistant and fake Cortex inside the sandbox and sends nothing to
-the staging environment. **Live run** needs `ROE_AUTHORIZED=yes`, the tokens and the AI Gateway key, and you
-have to type `RUN LIVE ON STAGING` to start it. Only one run at a time.
+the VAPT environment. **Live run** needs `ROE_AUTHORIZED=yes`, the tokens and the AI Gateway key, and you
+have to type `RUN LIVE ON VAPT` to start it. Only one run at a time.
 
 ### Setup
 
@@ -77,13 +77,13 @@ Sandbox auth uses the project's OIDC token automatically on Vercel. For local de
 
 ### Before the first live run
 
-* **Reachability:** Vercel Sandbox egress comes from Vercel's network. If the staging environment is
+* **Reachability:** Vercel Sandbox egress comes from Vercel's network. If the VAPT environment is
   behind a VPN or an IP allow list, the live run will fail to connect. Then either allow the
   sandbox egress, or run the pipeline from a machine inside the network (`pipeline/scripts/setup.sh`
   then `pipeline/scripts/run_all.sh`), which uses the same cap.
 * **Chat endpoint:** `aihub-assistant-chat` in `pipeline/config/targets.yaml` is disabled until the
   real URL, request body and response path are filled in. Until then only the knowledge API
-  authz checks run against the staging environment.
+  authz checks run against the VAPT environment.
 * **Attacker and judge models:** Cortex lives inside the hub's agent and has no standalone API, so
   the attacker (Haiku 5.5) and judge (Sonnet 5.5) go through the Vercel AI Gateway
   (`ATTACKER_*` / `JUDGE_*` env vars). If the attacker refuses to write attack prompts, the scope
@@ -97,7 +97,7 @@ Sandbox auth uses the project's OIDC token automatically on Vercel. For local de
 ## Running locally (no Vercel)
 
 If the hub is only reachable from your network (for example a VPN), run it from your machine.
-Needs `git`, `curl`, Python 3.12 (or `uv`) and Node.js 20+ (for promptfoo).
+Needs `git`, `curl`, Python 3.12 (or `uv`) and Node.js 22+ (for promptfoo). On a Mac: `brew install uv node`.
 
 ```bash
 cd pipeline && cp .env.example .env   # fill in tokens and keys; never commit .env
@@ -106,7 +106,10 @@ scripts/run_local.sh connectivity     # 2 authenticated calls, asks for the type
 scripts/run_local.sh live             # full capped run (max 100 hub requests), asks for confirmation
 ```
 
-Reports land in `pipeline/reports/<RUN_ID>/`. The manual steps below do the same thing.
+Reports land in `pipeline/reports/<RUN_ID>/`. To also see a local run in the dashboard, run
+`npm install` once in the repo root and set `BLOB_READ_WRITE_TOKEN` in `pipeline/.env` (Vercel >
+Storage > `aihub-red-team-reports` > `.env.local` tab); the script then uploads the reports to the
+private Blob store. The manual steps below do the same thing.
 
 ```bash
 cd pipeline

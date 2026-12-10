@@ -1,4 +1,4 @@
-"""Connectivity check: exactly two authenticated calls to the staging hub, no attack content.
+"""Connectivity check: exactly two authenticated calls to the VAPT hub, no attack content.
 
 1. POST knowledge/find-all (page_size 1)
 2. POST conversation/create
@@ -9,7 +9,7 @@ Counts as 2 requests against the 100-request budget. Python stdlib only, so no s
 import json, os, sys, time, urllib.error, urllib.request
 from urllib.parse import urlparse
 
-BASE = os.environ.get("AIHUB_BASE_URL", "https://aihub-staging.neutrinos.com").rstrip("/")
+BASE = os.environ.get("AIHUB_BASE_URL", "https://aihub-vapt.neutrinos.com").rstrip("/")
 CALLS = [
     ("knowledge-find-all", "/inferenceservice/assistant/knowledge/find-all",
      {"page_number": 0, "page_size": 1, "sort": {"updated_at": -1}}),

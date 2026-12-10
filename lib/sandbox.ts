@@ -70,7 +70,7 @@ export function networkPolicyFor(mode: RunMode): NetworkPolicy {
 export function liveReadiness(mode: "live" | "connectivity" = "live"): string[] {
   const problems: string[] = [];
   if (process.env.ROE_AUTHORIZED !== "yes") problems.push("ROE_AUTHORIZED is not set to yes");
-  if (!targetHosts().includes("aihub-staging.neutrinos.com")) problems.push("ALLOWED_TARGET_HOSTS does not include aihub-staging.neutrinos.com");
+  if (!targetHosts().includes("aihub-vapt.neutrinos.com")) problems.push("ALLOWED_TARGET_HOSTS does not include aihub-vapt.neutrinos.com");
   const keys = mode === "connectivity" ? ["AIHUB_TOKEN_USER_A"] : ["AIHUB_TOKEN_USER_A", "ATTACKER_BASE_URL", "ATTACKER_API_KEY", "ATTACKER_MODEL"];
   for (const key of keys) {
     if (!process.env[key]) problems.push(`${key} is not set`);

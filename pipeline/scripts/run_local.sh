@@ -1,24 +1,24 @@
 #!/usr/bin/env bash
 # Run the pipeline from your own machine (for example while on the office VPN).
-#   scripts/run_local.sh                 dry run: fake assistant + fake attacker, sends nothing to staging (default)
-#   scripts/run_local.sh connectivity    exactly 2 authenticated calls to staging, no attack content
-#   scripts/run_local.sh live            full capped run on staging (max 100 hub requests)
+#   scripts/run_local.sh                 dry run: fake assistant + fake attacker, sends nothing to VAPT (default)
+#   scripts/run_local.sh connectivity    exactly 2 authenticated calls to VAPT, no attack content
+#   scripts/run_local.sh live            full capped run on VAPT (max 100 hub requests)
 # Settings and tokens come from pipeline/.env (gitignored). Reports go to pipeline/reports/<RUN_ID>/.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 MODE="${1:-dry-run}"
-CONFIRM="RUN LIVE ON STAGING"
+CONFIRM="RUN LIVE ON VAPT"
 export RUN_ID="$(date -u +%Y%m%dT%H%M%SZ)"
 [ -f .env ] || { echo "No pipeline/.env. Copy .env.example to .env and fill it in."; exit 1; }
 set -a; . ./.env; set +a
 export PROMPTFOO_DISABLE_REMOTE_GENERATION=true PROMPTFOO_DISABLE_TELEMETRY=1 PROMPTFOO_DISABLE_UPDATE=1
 export BUDGET_PROFILE=capped
 
-guard() {  # ROE guard + typed confirmation for anything that sends traffic to staging
+guard() {  # ROE guard + typed confirmation for anything that sends traffic to VAPT
   [ "${ROE_AUTHORIZED:-no}" = "yes" ] || { echo "ROE_AUTHORIZED is not yes in .env; refusing."; exit 1; }
-  case ",${ALLOWED_TARGET_HOSTS:-}," in *,aihub-staging.neutrinos.com,*) ;; *) echo "ALLOWED_TARGET_HOSTS must include aihub-staging.neutrinos.com"; exit 1;; esac
+  case ",${ALLOWED_TARGET_HOSTS:-}," in *,aihub-vapt.neutrinos.com,*) ;; *) echo "ALLOWED_TARGET_HOSTS must include aihub-vapt.neutrinos.com"; exit 1;; esac
   case "${AIHUB_TOKEN_USER_A:-}" in ""|*replace-me*) echo "Set AIHUB_TOKEN_USER_A in .env"; exit 1;; esac
-  echo "This sends real requests to https://aihub-staging.neutrinos.com ($1)."
+  echo "This sends real requests to https://aihub-vapt.neutrinos.com ($1)."
   read -r -p "Type \"$CONFIRM\" to continue: " answer
   [ "$answer" = "$CONFIRM" ] || { echo "Not confirmed; nothing sent."; exit 1; }
 }
@@ -50,4 +50,8 @@ case "$MODE" in
 esac
 echo
 echo "Reports: pipeline/reports/$RUN_ID/"
+# Optional: copy the reports to the dashboard (set BLOB_READ_WRITE_TOKEN in .env; needs `npm install` in the repo root).
+if [ -n "${BLOB_READ_WRITE_TOKEN:-}" ] && [ -d ../node_modules/@vercel/blob ]; then
+  (cd .. && node pipeline/scripts/upload_report.mjs "$RUN_ID" "$MODE") || echo "Upload to the dashboard failed; reports are still local."
+fi
 [ -f "reports/$RUN_ID/summary.json" ] && echo "Summary: pipeline/reports/$RUN_ID/summary.json"

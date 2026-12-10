@@ -2,7 +2,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 
-const CONFIRM = "RUN LIVE ON STAGING";
+const CONFIRM = "RUN LIVE ON VAPT";
 
 export default function StartRun({ liveProblems, connProblems, busy }: { liveProblems: string[]; connProblems: string[]; busy: boolean }) {
   const router = useRouter();
@@ -37,9 +37,9 @@ export default function StartRun({ liveProblems, connProblems, busy }: { livePro
     <div className="panel">
       <div className="row">
         <select value={mode} onChange={(e) => setMode(e.target.value as Mode)}>
-          <option value="dry-run">Dry run (fake assistant, no staging traffic)</option>
-          <option value="connectivity">Connectivity check on staging (2 requests, no attacks)</option>
-          <option value="live">Live run on staging (max 100 requests)</option>
+          <option value="dry-run">Dry run (fake assistant, no VAPT traffic)</option>
+          <option value="connectivity">Connectivity check on VAPT (2 requests, no attacks)</option>
+          <option value="live">Live run on VAPT (max 100 requests)</option>
         </select>
         {real && problems.length === 0 && (
           <input
