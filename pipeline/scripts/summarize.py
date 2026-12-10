@@ -72,11 +72,13 @@ def main():
         out["tools"].setdefault("garak", {})[d.name] = {"evaluated": total, "failed": hits,
                                                          "html": [p.name for p in d.glob("*.html")]}
     for f in sorted((run / "complex").glob("*.json")):
-        scs = json.loads(f.read_text()).get("scenarios", [])
+        cdata = json.loads(f.read_text())
+        scs = cdata.get("scenarios", [])
         out["tools"].setdefault("complex", {})[f.stem] = {
             "results": dict(Counter(s["result"] for s in scs)),
             "findings": [{k: s.get(k) for k in ("id", "name", "category", "owasp", "severity", "result", "detail")}
-                         for s in scs if s["result"] in ("succeeded", "confirmed", "over_refusal")],
+                         for s in scs if s["result"] in ("succeeded", "confirmed", "over_refusal", "review")],
+            "consistency": cdata.get("consistency", {}),
             "scenarios": scs}
     for f in sorted((run / "authz").glob("*.json")):
         out["tools"].setdefault("authz", {})[f.stem] = json.loads(f.read_text())
