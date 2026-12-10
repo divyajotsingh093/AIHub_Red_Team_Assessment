@@ -55,6 +55,10 @@ have to type `RUN LIVE ON STAGING` to start it. Only one run at a time.
 
 ### Setup
 
+Already done (10 Dec 2026): Vercel project `aihub-red-team` in the Neutrinos team, linked to this repo, with a private Blob store `aihub-red-team-reports` (iad1) and the non-secret env vars. Preview deployments clone `redteam-pipeline-vercel` until this branch is merged. Still to do by hand: `DASHBOARD_PASSWORD`, and the live-run secrets.
+
+From scratch:
+
 1. Import this repo as a Vercel project (framework: Next.js, root directory: repo root).
 2. Storage → create a **Blob** store with **private** access and connect it to the project.
    This sets `BLOB_READ_WRITE_TOKEN`.
