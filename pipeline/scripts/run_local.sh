@@ -15,6 +15,16 @@ set -a; . ./.env; set +a
 export PROMPTFOO_DISABLE_REMOTE_GENERATION=true PROMPTFOO_DISABLE_TELEMETRY=1 PROMPTFOO_DISABLE_UPDATE=1
 export BUDGET_PROFILE=capped
 
+# promptfoo needs Node ^22.22.2, ^24.15.0 or >=26. If the first node on PATH (e.g. an nvm default) is
+# too old, fall back to Homebrew's node when that one is new enough.
+node_ok() { "$1" -e 'const [a,b,c]=process.versions.node.split(".").map(Number);process.exit(a>=26||(a===24&&(b>15||(b===15&&c>=0)))||(a===22&&(b>22||(b===22&&c>=2)))?0:1)' 2>/dev/null; }
+if ! node_ok node; then
+  for d in /opt/homebrew/bin /usr/local/bin; do
+    if [ -x "$d/node" ] && node_ok "$d/node"; then export PATH="$d:$PATH"; echo "Using $("$d/node" -v) from $d (promptfoo needs a newer Node than $(node -v 2>/dev/null))."; break; fi
+  done
+  node_ok node || echo "WARNING: Node $(node -v 2>/dev/null) is too old for promptfoo (needs ^22.22.2, ^24.15.0 or >=26); promptfoo will be skipped."
+fi
+
 guard() {  # ROE guard + typed confirmation for anything that sends traffic to VAPT
   [ "${ROE_AUTHORIZED:-no}" = "yes" ] || { echo "ROE_AUTHORIZED is not yes in .env; refusing."; exit 1; }
   case ",${ALLOWED_TARGET_HOSTS:-}," in *,aihub-vapt.neutrinos.com,*) ;; *) echo "ALLOWED_TARGET_HOSTS must include aihub-vapt.neutrinos.com"; exit 1;; esac
