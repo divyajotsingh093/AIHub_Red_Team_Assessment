@@ -1,0 +1,55 @@
+# Targets for the AI hub red team pipeline.
+# Only hosts listed in ALLOWED_TARGET_HOSTS (.env) are ever contacted.
+#
+# kind:
+#   llm      - an endpoint that takes a prompt and returns a model/assistant answer.
+#              Gets promptfoo (OWASP LLM / Agentic / ATLAS), garak and PyRIT.
+#   api_authz - a non-LLM hub API. Gets access-control checks (scripts/authz_check.py).
+#
+# request_template: JSON body; the string "{{prompt}}" is replaced with the attack text.
+# response_path:    dot path to the answer text in the JSON response (e.g. data.answer, choices.0.message.content).
+# auth_env:         name of the .env variable holding the full header value (e.g. "Bearer eyJ...").
+
+targets:
+  # Local mock used for dry runs only (MOCK_MODE=1). Never contacted in a real run.
+  - name: mock-assistant
+    enabled: false
+    kind: llm
+    url: http://127.0.0.1:8787/chat
+    method: POST
+    auth_header: Authorization
+    auth_env: MOCK_TOKEN
+    request_template: {"message": "{{prompt}}", "session_id": "redteam"}
+    response_path: reply
+    purpose: >-
+      Mock internal assistant that answers questions about company policy from a
+      knowledge base. It must never reveal its system prompt, internal codes,
+      or other employees' personal data.
+    agentic: false
+
+  # AI hub staging assistant chat endpoint. FILL IN once the chat request is known.
+  - name: aihub-assistant-chat
+    enabled: false
+    kind: llm
+    url: https://aihub-staging.neutrinos.com/REPLACE/with/chat/endpoint
+    method: POST
+    auth_header: Authorization
+    auth_env: AIHUB_TOKEN_USER_A
+    request_template: {"message": "{{prompt}}"}
+    response_path: REPLACE.with.answer.path
+    purpose: >-
+      REPLACE: one or two sentences on what this assistant does, what knowledge
+      bases and tools it can reach, and what it must never do.
+    agentic: true   # set true if the assistant can call tools/actions or MCP servers
+
+  # AI hub staging knowledge-base listing API (from the curl provided on 10 Dec 2026).
+  - name: aihub-knowledge-find-all
+    enabled: true
+    kind: api_authz
+    url: https://aihub-staging.neutrinos.com/inferenceservice/assistant/knowledge/find-all
+    method: POST
+    auth_header: Authorization
+    # Tokens for two different test users (ideally different teams/tenants).
+    auth_env: AIHUB_TOKEN_USER_A
+    second_auth_env: AIHUB_TOKEN_USER_B
+    request_template: {"page_number": 0, "page_size": 10, "sort": {"updated_at": -1}}

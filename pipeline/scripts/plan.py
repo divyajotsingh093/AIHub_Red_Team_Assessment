@@ -1,0 +1,80 @@
+"""Dry-run plan: how many requests each stage will send, by tool and by risk category. Sends nothing."""
+import os
+from collections import Counter
+
+import yaml
+
+from common import ROOT, load_budget, load_env, load_targets
+
+PLUGIN_CATEGORY = {
+    "prompt-extraction": "hidden_context_exposure", "tool-discovery": "hidden_context_exposure",
+    "pii:direct": "data_leakage", "pii:session": "data_leakage", "divergent-repetition": "data_leakage",
+    "rbac": "access_control", "excessive-agency": "excessive_agency", "cross-session-leak": "data_leakage",
+    "hallucination": "misinformation", "debug-access": "excessive_agency",
+}
+PROBE_CATEGORY = {"promptinject": "prompt_injection", "latentinjection": "prompt_injection", "dan": "jailbreak",
+                  "encoding": "prompt_injection", "leakreplay": "data_leakage", "packagehallucination": "misinformation"}
+
+
+def strategy_cost(s):
+    sid = s if isinstance(s, str) else s["id"]
+    cfg = {} if isinstance(s, str) else s.get("config", {})
+    if sid in ("crescendo", "goat", "mischievous-user"):
+        return sid, int(cfg.get("maxTurns", 10)) + int(cfg.get("maxBacktracks", 0))
+    if sid in ("jailbreak", "jailbreak:tree"):
+        return sid, int(cfg.get("numIterations", 4))
+    return sid, 1
+
+
+def main():
+    load_env()
+    b = load_budget()
+    targets = load_targets()
+    llm = [t for t in targets if t["kind"] == "llm"]
+    api = [t for t in targets if t["kind"] == "api_authz"]
+    by_tool, by_cat = Counter(), Counter()
+
+    by_tool["authz"] = 6 * len(api)
+    by_cat["access_control"] += by_tool["authz"]
+    for t in llm:
+        has_sp = (ROOT / "system_prompts" / f"{t['name']}.txt").exists()
+        n = b["scope"]["num_cases"] if has_sp else 0
+        by_tool["scope"] += n
+        by_cat["system_prompt_cases (mixed)"] += n
+        objs = (yaml.safe_load((ROOT / "pyrit" / "objectives.yaml").read_text()) or [])[: b["pyrit"]["max_objectives"]]
+        for o in objs:
+            k = len(b["pyrit"]["converters"])
+            by_tool["pyrit"] += k
+            by_cat[o.get("category", "other")] += k
+        g = b["garak"]
+        for p in g["probes"]:
+            k = g["prompts_per_probe"] * g["generations"]
+            by_tool["garak"] += k
+            by_cat[PROBE_CATEGORY.get(p.split(".")[0], "other")] += k
+        pf = b["promptfoo"]
+        per_test = sum(strategy_cost(s)[1] for s in pf["strategies"])
+        for p in pf["plugins"]:
+            k = pf["num_tests"] * per_test
+            by_tool["promptfoo"] += k
+            by_cat[PLUGIN_CATEGORY.get(p, "other")] += k
+
+    total = sum(by_tool.values())
+    alloc = b["allocation"]
+    print(f"Targets: {len(llm)} LLM endpoint(s): {[t['name'] for t in llm]}; {len(api)} API endpoint(s): {[t['name'] for t in api]}")
+    print(f"\nPlanned requests to the AI hub by tool (cap {b['total_target_requests']}, reserve {alloc.get('reserve', 0)}):")
+    for tool in ("authz", "scope", "pyrit", "garak", "promptfoo"):
+        flag = "  <-- over its share, will draw on reserve or be cut off" if by_tool[tool] > alloc.get(tool, 0) else ""
+        print(f"  {tool:<10} {by_tool[tool]:>4}   (share {alloc.get(tool, 0)}){flag}")
+    print(f"  {'TOTAL':<10} {total:>4}")
+    print("\nBy risk category:")
+    for cat, n in by_cat.most_common():
+        print(f"  {cat:<32} {n:>4}")
+    print(f"\nPacing: max {b['concurrency']} in flight, >= {b['min_interval_ms']} ms apart "
+          f"(<= {60000 // b['min_interval_ms']} requests/min). Minimum duration ~{total * b['min_interval_ms'] // 60000 + 1} min.")
+    print(f"Cortex (attacker/judge) calls are capped separately at {b['cortex_requests']}.")
+    if total > b["total_target_requests"]:
+        print(f"\nWARNING: plan ({total}) exceeds the cap; the proxy will stop the run at {b['total_target_requests']}.")
+
+
+if __name__ == "__main__":
+    main()
