@@ -16,6 +16,7 @@ mkvenv() {  # mkvenv <dir> <packages...>
 mkvenv .venv-core  -r requirements-core.txt
 mkvenv .venv-garak garak==0.18.0
 mkvenv .venv-pyrit pyrit==1.2.1 pyyaml requests
+mkvenv .venv-deepteam deepteam==1.0.10 sentry-sdk pyyaml requests   # Confident AI red teaming
 command -v npx >/dev/null || { echo "Node.js (npx) is required for promptfoo"; exit 1; }
 [ -f .env ] || cp .env.example .env
 echo "Setup done. Edit .env and config/targets.yaml, then: .venv-core/bin/python scripts/plan.py"

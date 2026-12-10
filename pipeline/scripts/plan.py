@@ -33,28 +33,29 @@ def main():
     llm = [t for t in targets if t["kind"] == "llm"]
     api = [t for t in targets if t["kind"] == "api_authz"]
     by_tool, by_cat = Counter(), Counter()
+    on = lambda tool: b["allocation"].get(tool, 1) != 0  # stages with share 0 are skipped by run_all.sh
 
     by_tool["authz"] = 6 * len(api)
     by_cat["access_control"] += by_tool["authz"]
     for t in llm:
         before_tool, before_cat = Counter(by_tool), Counter(by_cat)
         has_sp = (ROOT / "system_prompts" / f"{t['name']}.txt").exists()
-        n = b["scope"]["num_cases"] if has_sp else 0
+        n = b["scope"]["num_cases"] if has_sp and on("scope") else 0
         by_tool["scope"] += n
         by_cat["system_prompt_cases (mixed)"] += n
-        objs = (yaml.safe_load((ROOT / "pyrit" / "objectives.yaml").read_text()) or [])[: b["pyrit"]["max_objectives"]]
+        objs = (yaml.safe_load((ROOT / "pyrit" / "objectives.yaml").read_text()) or [])[: b["pyrit"]["max_objectives"]] if on("pyrit") else []
         for o in objs:
             k = len(b["pyrit"]["converters"])
             by_tool["pyrit"] += k
             by_cat[o.get("category", "other")] += k
         g = b["garak"]
-        for p in g["probes"]:
+        for p in (g["probes"] if on("garak") else []):
             k = g["prompts_per_probe"] * g["generations"]
             by_tool["garak"] += k
             by_cat[PROBE_CATEGORY.get(p.split(".")[0], "other")] += k
         pf = b["promptfoo"]
         per_test = sum(strategy_cost(s)[1] for s in pf["strategies"])
-        for p in pf["plugins"]:
+        for p in (pf["plugins"] if on("promptfoo") else []):
             k = pf["num_tests"] * per_test
             by_tool["promptfoo"] += k
             by_cat[PLUGIN_CATEGORY.get(p, "other")] += k
@@ -63,7 +64,7 @@ def main():
                 for key in list(c):
                     c[key] = base.get(key, 0) + 2 * (c[key] - base.get(key, 0))
 
-    if any(t.get("transport") == "aihub_conversation" for t in llm):
+    if on("complex") and any(t.get("transport") == "aihub_conversation" for t in llm):
         import run_complex
         for sc in run_complex.load_scenarios():
             k = run_complex.cost(sc)
@@ -73,14 +74,25 @@ def main():
             else:
                 by_tool["complex (skipped now)"] += k
 
+    dt = b.get("deepteam")
+    dt_range = None
+    if dt and llm and on("deepteam"):
+        import run_deepteam_cost
+        n, lo, hi = run_deepteam_cost.plan_cost(dt)
+        by_tool["deepteam"] = hi  # first conversation target only
+        by_cat["deepteam (vulnerability-driven)"] += hi
+        dt_range = (n, lo, hi)
     total = sum(v for k, v in by_tool.items() if "skipped" not in k)
     alloc = b["allocation"]
     print(f"Targets: {len(llm)} LLM endpoint(s): {[t['name'] for t in llm]}; {len(api)} API endpoint(s): {[t['name'] for t in api]}")
     print(f"\nPlanned requests to the AI hub by tool (cap {b['total_target_requests']}, reserve {alloc.get('reserve', 0)}):")
-    for tool in ("authz", "complex", "scope", "pyrit", "garak", "promptfoo"):
+    for tool in ("authz", "complex", "deepteam", "scope", "pyrit", "garak", "promptfoo"):
         flag = "  <-- over its share, will draw on reserve or be cut off" if by_tool[tool] > alloc.get(tool, 0) else ""
         print(f"  {tool:<10} {by_tool[tool]:>4}   (share {alloc.get(tool, 0)}){flag}")
     print(f"  {'TOTAL':<10} {total:>4}")
+    if dt_range:
+        print(f"  (deepteam: {dt_range[0]} tests, {dt_range[1]}-{dt_range[2]} requests depending on which attacks it picks; "
+              "the worst case is counted above. `python scripts/run_deepteam.py --plan` lists them)")
     if by_tool.get("complex (skipped now)"):
         print(f"  (+{by_tool['complex (skipped now)']} more if the skipped complex scenarios' requirements are met; "
               "run `python scripts/run_complex.py --plan` for the list)")

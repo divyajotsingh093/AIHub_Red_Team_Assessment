@@ -409,7 +409,8 @@ def main():
     ap.add_argument("--run-id", default=os.environ.get("RUN_ID", "manual"))
     args = ap.parse_args()
     load_env()
-    cfg = yaml.safe_load((ROOT / "config" / "budget.yaml").read_text())
+    from common import budget_path
+    cfg = yaml.safe_load(budget_path().read_text())
     routes = {}
     for t in load_targets():
         routes[t["name"]] = t

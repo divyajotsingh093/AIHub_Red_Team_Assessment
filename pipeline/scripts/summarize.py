@@ -85,6 +85,14 @@ def main():
                          for s in scs if s["result"] in ("succeeded", "confirmed", "over_refusal", "review")],
             "consistency": cdata.get("consistency", {}),
             "scenarios": scs}
+    for f in sorted((run / "deepteam").glob("*.json")):
+        d = json.loads(f.read_text())
+        out["tools"].setdefault("deepteam", {})[f.stem] = {
+            "counts": d.get("counts"), "uploaded": d.get("uploaded"), "confident_link": d.get("confident_link"),
+            "stopped": d.get("stopped"), "error": d.get("error"), "sends": len(d.get("sends", [])),
+            "canary_or_watch_hits": len(d.get("canary_or_watch_hits", [])),
+            "failed_tests": [{k: t.get(k) for k in ("vulnerability", "type", "attack", "reason")}
+                             for t in d.get("tests", []) if t.get("score") == 0 and not t.get("error")]}
     for f in sorted((run / "authz").glob("*.json")):
         out["tools"].setdefault("authz", {})[f.stem] = json.loads(f.read_text())
     # Chat sends that failed auth mean the tools tested nothing; their "passed" counts are not real results.

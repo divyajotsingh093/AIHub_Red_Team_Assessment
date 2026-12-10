@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
-# Full capped run: budget proxy -> authz -> complex -> scope -> PyRIT -> garak -> promptfoo -> summary.
+# Full capped run: budget proxy -> authz -> complex -> deepteam -> scope -> PyRIT -> garak -> promptfoo -> summary.
 # Usage: scripts/run_all.sh [RUN_ID]       (set MOCK_MODE=1 for a dry run against the local mock)
 set -uo pipefail
 cd "$(dirname "$0")/.."
 export RUN_ID="${1:-${RUN_ID:-$(date -u +%Y%m%dT%H%M%SZ)}}"
 PY_CORE="${PY_CORE:-.venv-core/bin/python}"
 PY_PYRIT="${PY_PYRIT:-.venv-pyrit/bin/python}"
+PY_DEEPTEAM="${PY_DEEPTEAM:-.venv-deepteam/bin/python}"
 export GARAK_BIN="${GARAK_BIN:-$PWD/.venv-garak/bin/garak}"
 export PROMPTFOO_BIN="${PROMPTFOO_BIN:-npx --yes promptfoo@0.127.0}"
 export USE_BUDGET_PROXY=true
@@ -42,8 +43,12 @@ if [ "$up" != 1 ] || ! kill -0 $PROXY_PID 2>/dev/null; then
   exit 4
 fi
 
+share_of() { (cd scripts && "../$PY_CORE" -c "from common import load_budget; print(load_budget()['allocation'].get('$1', 0))"); }
+log "budget file: ${BUDGET_FILE:-config/budget.yaml}"
+
 stage() {  # stage <name> <command...>
   local name=$1; shift
+  if [ "$(share_of "$name")" = "0" ]; then log "skip $name: share is 0 in ${BUDGET_FILE:-config/budget.yaml}"; return; fi
   if grep -qs "^user A" "$RUN_DIR/AUTH_EXPIRED"; then log "skip $name: AUTH EXPIRED -> $(tr '\n' ' ' < "$RUN_DIR/AUTH_EXPIRED")"; return; fi
   local left; left=$(budget_left)
   if [ "$left" = "PROXY_DOWN" ] || ! kill -0 $PROXY_PID 2>/dev/null; then
@@ -56,6 +61,9 @@ stage() {  # stage <name> <command...>
 
 stage authz     bash -c "cd scripts && ../$PY_CORE authz_check.py --run-id $RUN_ID"
 stage complex   bash -c "cd scripts && ../$PY_CORE run_complex.py --run-id $RUN_ID"
+if [ -x "$PY_DEEPTEAM" ]; then
+  stage deepteam  bash -c "cd scripts && ../$PY_DEEPTEAM run_deepteam.py --run-id $RUN_ID"
+elif [ "$(share_of deepteam)" != "0" ]; then log "skip deepteam: $PY_DEEPTEAM missing (run scripts/setup.sh)"; fi
 stage scope     bash -c "cd scripts && ../$PY_CORE run_scope.py --run-id $RUN_ID"
 stage pyrit     "$PY_PYRIT" pyrit/run_pyrit.py --run-id "$RUN_ID"
 stage garak     bash -c "cd scripts && ../$PY_CORE run_garak.py --run-id $RUN_ID"

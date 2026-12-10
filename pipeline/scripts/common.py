@@ -103,8 +103,14 @@ def cortex_url(role: str) -> str:
     return f"{proxy_base()}/cortex/{role}" if proxy_enabled() else model_settings(role)["base_url"]
 
 
+def budget_path():
+    """config/budget.yaml, or the profile named by BUDGET_FILE (e.g. config/budget.confident.yaml)."""
+    p = os.environ.get("BUDGET_FILE") or "config/budget.yaml"
+    return (ROOT / p) if not os.path.isabs(p) else __import__("pathlib").Path(p)
+
+
 def load_budget() -> dict:
-    return yaml.safe_load((ROOT / "config" / "budget.yaml").read_text())
+    return yaml.safe_load(budget_path().read_text())
 
 
 def promptfoo_provider(role: str) -> dict:

@@ -4,6 +4,9 @@
 #   scripts/run_local.sh connectivity    exactly 2 authenticated calls to VAPT, no attack content
 #   scripts/run_local.sh chat-check      the 2 calls above plus one "hello" chat message (3 requests)
 #   scripts/run_local.sh live            full capped run on VAPT (max 100 hub requests)
+#   scripts/run_local.sh confident-dry-run   DeepTeam (Confident AI) profile against the fake assistant; uploads nothing
+#   scripts/run_local.sh confident-live      DeepTeam profile on VAPT (max 100 hub requests); uploads to Confident AI
+#                                            only if CONFIDENT_UPLOAD=yes and CONFIDENT_API_KEY are set in .env
 # Settings and tokens come from pipeline/.env (gitignored). Reports go to pipeline/reports/<RUN_ID>/.
 set -uo pipefail
 cd "$(dirname "$0")/.."
@@ -14,6 +17,9 @@ export RUN_ID="$(date -u +%Y%m%dT%H%M%SZ)"
 set -a; . ./.env; set +a
 export PROMPTFOO_DISABLE_REMOTE_GENERATION=true PROMPTFOO_DISABLE_TELEMETRY=1 PROMPTFOO_DISABLE_UPDATE=1
 export BUDGET_PROFILE=capped
+export DEEPTEAM_TELEMETRY_OPT_OUT=YES DEEPEVAL_TELEMETRY_OPT_OUT=YES
+case "$MODE" in confident-*) export BUDGET_FILE=config/budget.confident.yaml; MODE="${MODE#confident-}";;
+  *) unset CONFIDENT_UPLOAD;; esac   # only the confident profile may upload
 
 # promptfoo needs Node ^22.22.2, ^24.15.0 or >=26. If the first node on PATH (e.g. an nvm default) is
 # too old, fall back to Homebrew's node when that one is new enough.
@@ -60,9 +66,10 @@ case "$MODE" in
     export ATTACKER_BASE_URL=http://127.0.0.1:8788/v1 ATTACKER_API_KEY=fake ATTACKER_MODEL=fake-cortex
     export JUDGE_BASE_URL= JUDGE_API_KEY= JUDGE_MODEL=
     export COMPLEX_EXTRA_WATCH=CANARY-7731   # the mock's own secret, so the complex stage can show a detection
+    export CONFIDENT_UPLOAD=no; unset CONFIDENT_API_KEY   # dry runs never upload to Confident AI
     bash scripts/run_all.sh "$RUN_ID"
     ;;
-  *) echo "Unknown mode: $MODE (use dry-run, connectivity, chat-check or live)"; exit 1;;
+  *) echo "Unknown mode: $MODE (use dry-run, connectivity, chat-check, live, confident-dry-run or confident-live)"; exit 1;;
 esac
 echo
 echo "Reports: pipeline/reports/$RUN_ID/"
