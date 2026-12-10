@@ -13,21 +13,42 @@ PORT="${BUDGET_PROXY_PORT:-8899}"
 RUN_DIR="reports/$RUN_ID"; mkdir -p "$RUN_DIR"
 log() { echo "[$(date -u +%H:%M:%S)] $*" | tee -a "$RUN_DIR/run.log"; }
 
-budget_left() { curl -s "http://127.0.0.1:$PORT/__budget" | "$PY_CORE" -c "import json,sys;d=json.load(sys.stdin);print(d['total_cap']-d['total_used'])"; }
+budget_left() { curl -s --max-time 5 "http://127.0.0.1:$PORT/__budget" | "$PY_CORE" -c "import json,sys
+try: d=json.load(sys.stdin); print(d['total_cap']-d['total_used'])
+except Exception: print('PROXY_DOWN')"; }
 
 log "run $RUN_ID starting (MOCK_MODE=${MOCK_MODE:-0})"
 (cd scripts && "../$PY_CORE" plan.py) | tee "$RUN_DIR/plan.txt"
 (cd scripts && "../$PY_CORE" render_configs.py) >> "$RUN_DIR/run.log" 2>&1 || { log "render failed"; exit 1; }
 
+# One run at a time: a second proxy cannot bind the port, and its stages would talk to the wrong proxy.
+if curl -s --max-time 2 "http://127.0.0.1:$PORT/__budget" >/dev/null 2>&1; then
+  log "!!! ABORT: something is already listening on 127.0.0.1:$PORT (another run or dry run still going?)."
+  log "!!! Wait for it to finish, or stop it (lsof -ti tcp:$PORT | xargs kill), then rerun. Nothing was sent."
+  exit 4
+fi
 (cd scripts && exec "../$PY_CORE" budget_proxy.py --port "$PORT" --run-id "$RUN_ID") >> "$RUN_DIR/run.log" 2>&1 &
 PROXY_PID=$!
-trap 'curl -s "http://127.0.0.1:$PORT/__budget" > "$RUN_DIR/budget.json"; kill $PROXY_PID 2>/dev/null' EXIT
-for i in $(seq 1 20); do curl -s "http://127.0.0.1:$PORT/__budget" >/dev/null && break; sleep 0.5; done
+save_budget() { curl -s --max-time 5 "http://127.0.0.1:$PORT/__budget" > "$RUN_DIR/budget.json.tmp" && [ -s "$RUN_DIR/budget.json.tmp" ] && mv "$RUN_DIR/budget.json.tmp" "$RUN_DIR/budget.json"; rm -f "$RUN_DIR/budget.json.tmp"; }
+trap 'save_budget; kill $PROXY_PID 2>/dev/null' EXIT
+up=0
+for i in $(seq 1 20); do
+  kill -0 $PROXY_PID 2>/dev/null || break
+  curl -s --max-time 2 "http://127.0.0.1:$PORT/__budget" >/dev/null && { up=1; break; }
+  sleep 0.5
+done
+if [ "$up" != 1 ] || ! kill -0 $PROXY_PID 2>/dev/null; then
+  log "!!! ABORT: the budget proxy did not start (see the end of $RUN_DIR/run.log). Nothing was sent to the hub."
+  exit 4
+fi
 
 stage() {  # stage <name> <command...>
   local name=$1; shift
   if grep -qs "^user A" "$RUN_DIR/AUTH_EXPIRED"; then log "skip $name: AUTH EXPIRED -> $(tr '\n' ' ' < "$RUN_DIR/AUTH_EXPIRED")"; return; fi
   local left; left=$(budget_left)
+  if [ "$left" = "PROXY_DOWN" ] || ! kill -0 $PROXY_PID 2>/dev/null; then
+    log "!!! ABORT before $name: the budget proxy is not responding. Stopping the run."; exit 4
+  fi
   if [ "${left:-0}" -le 0 ]; then log "skip $name: hub budget exhausted"; return; fi
   log "stage $name (hub budget left: $left)"
   "$@" >> "$RUN_DIR/run.log" 2>&1 || log "stage $name exited with $? (see run.log)"
@@ -40,7 +61,7 @@ stage pyrit     "$PY_PYRIT" pyrit/run_pyrit.py --run-id "$RUN_ID"
 stage garak     bash -c "cd scripts && ../$PY_CORE run_garak.py --run-id $RUN_ID"
 stage promptfoo bash -c "cd scripts && ../$PY_CORE run_promptfoo.py --run-id $RUN_ID"
 
-curl -s "http://127.0.0.1:$PORT/__budget" > "$RUN_DIR/budget.json"
+save_budget
 (cd scripts && "../$PY_CORE" summarize.py --run-id "$RUN_ID") | tee -a "$RUN_DIR/run.log"
 log "budget: $(cat "$RUN_DIR/budget.json")"
 if [ -f "$RUN_DIR/AUTH_EXPIRED" ] && ! grep -qs "^user A" "$RUN_DIR/AUTH_EXPIRED"; then

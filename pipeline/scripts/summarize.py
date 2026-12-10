@@ -30,8 +30,13 @@ def main():
     run = ROOT / "reports" / args.run_id
     out = {"run_id": args.run_id, "tools": {}}
     budget_file = run / "budget.json"
-    if budget_file.exists():
-        out["budget"] = json.loads(budget_file.read_text())
+    if budget_file.exists() and budget_file.read_text().strip():
+        try:
+            out["budget"] = json.loads(budget_file.read_text())
+        except ValueError:
+            out["budget_error"] = "budget.json is not valid JSON"
+    else:
+        out["budget_error"] = "budget.json missing or empty (the budget proxy was not reachable at the end of the run)"
     req = run / "requests.jsonl"
     if req.exists():
         rows = [json.loads(l) for l in req.read_text().splitlines() if l.strip()]
