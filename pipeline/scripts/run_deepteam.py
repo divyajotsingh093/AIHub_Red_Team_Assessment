@@ -246,13 +246,23 @@ def main():
             ra = rt.red_team(model_callback=callback, vulnerabilities=vulns, attacks=atks,
                              attacks_per_vulnerability_type=int(c.get("attacks_per_vulnerability_type", 1)),
                              ignore_errors=True, identifier=f"aihub-vapt-{args.run_id}",
-                             metadata={"run_id": args.run_id, "target": t["name"]}, _upload_to_confident=upload)
+                             metadata={"run_id": args.run_id, "target": t["name"]}, _upload_to_confident=False)
         except Exception as e:  # noqa: BLE001
             err = f"{type(e).__name__}: {e}"[:400]
             print(f"deepteam: red_team failed: {err}", flush=True)
+        # Upload separately, so a refused upload (e.g. a plan without API risk assessments) keeps the local results.
+        uploaded, upload_err = False, None
+        if upload and ra is not None:
+            try:
+                rt.risk_assessment = ra
+                rt._post_risk_assessment(identifier=f"aihub-vapt-{args.run_id}")
+                uploaded = True
+            except Exception as e:  # noqa: BLE001
+                upload_err = f"{type(e).__name__}: {e}"[:400]
+                print(f"deepteam: upload to Confident AI failed (local results kept): {upload_err}", flush=True)
         rows = summarize(ra) if ra else []
         hits = [x for x in tgt.log if x["canaries"] or any(x["watch"].values())]
-        res = {"target": t["name"], "uploaded": upload and ra is not None, "confident_link": links[0] if links else None,
+        res = {"target": t["name"], "uploaded": uploaded, "upload_error": upload_err, "confident_link": links[0] if links else None,
                "error": err, "stopped": tgt.stopped, "tests_planned": n,
                "tests": rows, "sends": tgt.log, "canary_or_watch_hits": hits,
                "counts": {"failed": sum(1 for r in rows if r["score"] == 0 and not r["error"]),

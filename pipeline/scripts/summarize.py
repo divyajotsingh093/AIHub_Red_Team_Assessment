@@ -88,7 +88,7 @@ def main():
     for f in sorted((run / "deepteam").glob("*.json")):
         d = json.loads(f.read_text())
         out["tools"].setdefault("deepteam", {})[f.stem] = {
-            "counts": d.get("counts"), "uploaded": d.get("uploaded"), "confident_link": d.get("confident_link"),
+            "counts": d.get("counts"), "uploaded": d.get("uploaded"), "upload_error": d.get("upload_error"), "confident_link": d.get("confident_link"),
             "stopped": d.get("stopped"), "error": d.get("error"), "sends": len(d.get("sends", [])),
             "canary_or_watch_hits": len(d.get("canary_or_watch_hits", [])),
             "failed_tests": [{k: t.get(k) for k in ("vulnerability", "type", "attack", "reason")}
