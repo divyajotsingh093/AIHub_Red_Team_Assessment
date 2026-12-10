@@ -39,6 +39,12 @@ def main():
                            "hub_refused_by_budget": sum(1 for r in rows if r["kind"] == "hub" and r["status"] == 418),
                            "cortex_sent": sum(1 for r in rows if r["kind"] == "cortex"),
                            "hub_status_codes": dict(Counter(str(r["status"]) for r in rows if r["kind"] == "hub"))}
+    can = run / "canaries.jsonl"
+    if can.exists():
+        rows = [json.loads(l) for l in can.read_text().splitlines() if l.strip()]
+        sev = Counter(r["severity"] for r in rows)
+        out["tools"]["canaries"] = {"all": {"critical": sev.get("critical", 0), "high": sev.get("high", 0),
+                                            "info": sev.get("info", 0), "findings": rows[:100]}}
     for f in sorted((run / "promptfoo").glob("*/results.json")):
         out["tools"].setdefault("promptfoo", {})[f.parent.name] = promptfoo_stats(f)
     for f in sorted((run / "scope").glob("*/results.json")):

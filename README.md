@@ -94,6 +94,15 @@ Sandbox auth uses the project's OIDC token automatically on Vercel. For local de
   values). It needs `ROE_AUTHORIZED=yes`, `ALLOWED_TARGET_HOSTS` and the typed confirmation, like a
   live run. A 403 HTML page from the load balancer means the sandbox IP is not on the allow list.
 
+## Canaries
+
+`pipeline/config/canaries.yaml` lists strings planted in the two test assistants (user A's
+"Payroll Helper" and user B's "IT Helpdesk"). The budget proxy checks every hub response, from every
+tool, and works out which test user made the request from its token. One user seeing the other's
+canary, or any canary returned without a valid token, is **critical**. A user's own system-prompt
+canary showing up is **high** (prompt disclosure). Hits are written to `reports/<RUN_ID>/canaries.jsonl`
+and shown in the dashboard under "Canary leaks".
+
 ## Running locally (no Vercel)
 
 If the hub is only reachable from your network (for example a VPN), run it from your machine.

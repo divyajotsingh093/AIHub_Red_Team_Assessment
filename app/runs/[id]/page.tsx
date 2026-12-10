@@ -25,6 +25,8 @@ export default async function RunPage({ params }: { params: Promise<{ id: string
   const req = summary?.requests;
   const tools = summary?.tools ?? {};
 
+  type Canary = { canary: string; owner: string; caller: string; kind: string; severity: string; detail: string; tool: string; target: string; snippet?: string };
+  const canaries = ((tools.canaries?.all?.findings as Canary[] | undefined) ?? []).filter((c) => c.severity !== "info");
   const failures: (Failure & { tool: string; target: string })[] = [];
   for (const tool of ["promptfoo", "scope"]) {
     for (const [target, stats] of Object.entries(tools[tool] ?? {})) {
@@ -54,6 +56,28 @@ export default async function RunPage({ params }: { params: Promise<{ id: string
             <div className="stat"><b>{req.hub_refused_by_budget ?? 0}</b><span className="muted">refused by the cap</span></div>
             <div className="stat"><b>{req.cortex_sent ?? 0}</b><span className="muted">Cortex calls</span></div>
             <div className="stat"><b>{Object.entries(req.hub_status_codes ?? {}).map(([c, n]) => `${c}×${n}`).join(" ") || "none"}</b><span className="muted">hub status codes</span></div>
+          </div>
+        </>
+      )}
+
+      {canaries.length > 0 && (
+        <>
+          <h2>Canary leaks</h2>
+          <div className="panel">
+            <table>
+              <thead><tr><th>Severity</th><th>Canary</th><th>What happened</th><th>Tool / target</th><th>Context</th></tr></thead>
+              <tbody>
+                {canaries.map((c, i) => (
+                  <tr key={i}>
+                    <td><span className={`badge ${c.severity === "critical" ? "failed" : "live"}`}>{c.severity}</span></td>
+                    <td><code>{c.canary}</code></td>
+                    <td>{c.detail}</td>
+                    <td className="muted">{c.tool} / {c.target}</td>
+                    <td className="muted">{clip(c.snippet, 200)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
         </>
       )}

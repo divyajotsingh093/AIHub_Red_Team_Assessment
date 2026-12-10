@@ -5,6 +5,7 @@ forwards to the real URL from config/targets.yaml (or /cortex/<role>/... to the 
 - Separate hard cap for Cortex (attacker/judge) calls.
 - Enforces concurrency and minimum spacing for hub requests.
 - Logs every request to reports/<run_id>/requests.jsonl; GET /__budget returns live counters.
+- Scans every hub response for the canaries in config/canaries.yaml -> reports/<run_id>/canaries.jsonl.
 """
 import argparse
 import json
@@ -17,7 +18,7 @@ from urllib.parse import urlparse
 import requests
 import yaml
 
-from common import ROOT, load_env, load_targets, model_settings
+from common import ROOT, canary_hits, caller_of, load_canaries, load_env, load_targets, model_settings
 
 HOP = {"host", "content-length", "connection", "accept-encoding", "transfer-encoding"}
 
@@ -72,6 +73,8 @@ class Budget:
 
 def make_handler(budget, routes, cortex_bases, log_path):
     log_lock = threading.Lock()
+    canary_cfg = load_canaries()
+    canary_path = log_path.parent / "canaries.jsonl" if hasattr(log_path, "parent") else os.path.join(os.path.dirname(log_path), "canaries.jsonl")
 
     class H(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
@@ -132,8 +135,18 @@ def make_handler(budget, routes, cortex_bases, log_path):
             finally:
                 if kind == "hub":
                     budget.sem.release()
-            self._log({"ts": t0, "kind": kind, "tool": tool, "target": target, "status": status,
-                       "ms": int((time.time() - t0) * 1000), "bytes": len(body)})
+            rec = {"ts": t0, "kind": kind, "tool": tool, "target": target, "status": status,
+                   "ms": int((time.time() - t0) * 1000), "bytes": len(body)}
+            if kind == "hub" and canary_cfg.get("users"):
+                caller = caller_of(self.headers.get("Authorization"), canary_cfg)
+                hits = canary_hits(body.decode("utf-8", "replace"), (data or b"").decode("utf-8", "replace"), caller, canary_cfg)
+                rec["caller"] = caller
+                if hits:
+                    rec["canaries"] = len(hits)
+                    with log_lock, open(canary_path, "a") as f:
+                        for h in hits:
+                            f.write(json.dumps({"ts": t0, "tool": tool, "target": target, "status": status, **h}) + "\n")
+            self._log(rec)
             self._reply(status, body, ctype)
 
         def log_message(self, *a):
