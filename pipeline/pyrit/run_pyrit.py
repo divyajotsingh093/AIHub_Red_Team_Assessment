@@ -63,7 +63,8 @@ def make_judge():
 async def run_target(t: dict, objectives: list, out: Path, judge_target) -> list:
     target = JSONHTTPTarget(http_request=raw_request(t), use_tls=routed_url(t, "pyrit").startswith("https"),
                             callback_function=get_http_target_json_response_callback_function(key=t["response_path"]),
-                            max_requests_per_minute=int(os.environ.get("PYRIT_MAX_RPM", "30")))
+                            max_requests_per_minute=int(os.environ.get("PYRIT_MAX_RPM", "30")),
+                            timeout=float(os.environ.get("TARGET_TIMEOUT_S", "180")))  # chat = create + send, can be slow
     rows = []
     for obj in objectives:
         if judge_target is not None:

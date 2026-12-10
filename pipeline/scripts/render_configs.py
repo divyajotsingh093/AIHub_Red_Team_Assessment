@@ -87,7 +87,7 @@ def garak_config(t: dict) -> dict:
         "req_template_json_object": body,
         "response_json": True,
         "response_json_field": path_to_jsonpath(t["response_path"]),
-        "request_timeout": 60,
+        "request_timeout": 180,  # chat targets do create + send per prompt
         "ratelimit_codes": [429],
         "skip_codes": [418],  # budget proxy refusal: skip, don't retry
     }
