@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Entry point used by the Vercel app inside a Vercel Sandbox.
-#   RUN_MODE=dry-run : local mock assistant + fake Cortex inside the sandbox. Sends nothing to staging.
+#   RUN_MODE=dry-run : local mock assistant + fake Cortex inside the sandbox. Sends nothing to the staging environment.
+#   RUN_MODE=connectivity : exactly 2 authenticated calls (find-all, conversation/create), no attack content, no setup.
 #   RUN_MODE=live    : real staging targets from config/targets.yaml, capped by config/budget.yaml.
 # Secrets arrive as environment variables from the Vercel project; nothing is written to the repo.
 # Output: /vercel/sandbox/out/<RUN_ID>.tgz and /vercel/sandbox/out/<RUN_ID>.status (running|done|failed)
@@ -13,6 +14,10 @@ finish() {
   tar -czf "$OUT/$RUN_ID.tgz" -C reports "$RUN_ID" 2>/dev/null
   echo "$1" > "$OUT/$RUN_ID.status"
 }
+if [ "${RUN_MODE:-dry-run}" = "connectivity" ]; then
+  { python3 scripts/connectivity_check.py; } > "reports/$RUN_ID/sandbox.log" 2>&1 && finish done || finish failed
+  exit 0
+fi
 {
   echo "[sandbox] setup"
   bash scripts/setup.sh || { echo "[sandbox] setup failed"; finish failed; exit 1; }

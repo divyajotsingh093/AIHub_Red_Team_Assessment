@@ -1,6 +1,6 @@
 import { get, list, put } from "@vercel/blob";
 
-export type RunMode = "dry-run" | "live";
+export type RunMode = "dry-run" | "connectivity" | "live";
 export type RunStatus = "running" | "done" | "failed" | "expired";
 
 export interface RunMeta {

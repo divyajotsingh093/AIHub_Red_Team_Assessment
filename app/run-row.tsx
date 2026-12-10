@@ -17,7 +17,7 @@ export default function RunRow({ initial }: { initial: RunMeta }) {
   return (
     <tr>
       <td><a href={`/runs/${run.id}`}>{run.id}</a></td>
-      <td><span className={`badge ${run.mode === "live" ? "live" : ""}`}>{run.mode}</span></td>
+      <td><span className={`badge ${run.mode !== "dry-run" ? "live" : ""}`}>{run.mode}</span></td>
       <td><span className={`badge ${run.status}`}>{run.status}</span>{run.error && <span className="muted"> {run.error}</span>}</td>
       <td className="muted">{new Date(run.startedAt).toLocaleString()}</td>
       <td>{run.hasReport && <a href={`/api/runs/${run.id}/download`}>Download reports</a>}</td>

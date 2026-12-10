@@ -36,7 +36,7 @@ export default async function RunPage({ params }: { params: Promise<{ id: string
     <>
       <h1>
         Run {run.id} <span className={`badge ${run.status}`}>{run.status}</span>{" "}
-        <span className={`badge ${run.mode === "live" ? "live" : ""}`}>{run.mode}</span>
+        <span className={`badge ${run.mode !== "dry-run" ? "live" : ""}`}>{run.mode}</span>
       </h1>
       <p className="muted">
         Started {new Date(run.startedAt).toLocaleString()}

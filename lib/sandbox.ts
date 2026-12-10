@@ -31,11 +31,20 @@ function hostOf(url: string | undefined): string | null {
 }
 
 /**
- * Egress allow list. Package registries for setup, plus (live runs only) the staging hosts
+ * Egress allow list. Package registries for setup, plus (live runs only) the target hosts
  * and the Cortex host. promptfoo's hosted services are deliberately NOT allowed, so no test
  * content can leave through them even if a setting is wrong.
  */
+function targetHosts(): string[] {
+  return (process.env.ALLOWED_TARGET_HOSTS ?? "")
+    .split(",")
+    .map((h) => h.trim())
+    .filter((h) => h && h !== "localhost" && h !== "127.0.0.1");
+}
+
 export function networkPolicyFor(mode: RunMode): NetworkPolicy {
+  // Connectivity check: the repo clone plus the hub host, nothing else.
+  if (mode === "connectivity") return { allow: ["github.com", "*.github.com", "*.githubusercontent.com", ...targetHosts()] };
   const allow = new Set<string>([
     "github.com",
     "*.github.com",
@@ -49,10 +58,7 @@ export function networkPolicyFor(mode: RunMode): NetworkPolicy {
     "*.hf.co",
   ]);
   if (mode === "live") {
-    for (const h of (process.env.ALLOWED_TARGET_HOSTS ?? "").split(",")) {
-      const host = h.trim();
-      if (host && host !== "localhost" && host !== "127.0.0.1") allow.add(host);
-    }
+    for (const host of targetHosts()) allow.add(host);
     for (const url of [process.env.ATTACKER_BASE_URL, process.env.JUDGE_BASE_URL]) {
       const host = hostOf(url);
       if (host) allow.add(host);
@@ -61,10 +67,12 @@ export function networkPolicyFor(mode: RunMode): NetworkPolicy {
   return { allow: [...allow] };
 }
 
-export function liveReadiness(): string[] {
+export function liveReadiness(mode: "live" | "connectivity" = "live"): string[] {
   const problems: string[] = [];
   if (process.env.ROE_AUTHORIZED !== "yes") problems.push("ROE_AUTHORIZED is not set to yes");
-  for (const key of ["AIHUB_TOKEN_USER_A", "ATTACKER_BASE_URL", "ATTACKER_API_KEY", "ATTACKER_MODEL"]) {
+  if (!targetHosts().includes("aihub-staging.neutrinos.com")) problems.push("ALLOWED_TARGET_HOSTS does not include aihub-staging.neutrinos.com");
+  const keys = mode === "connectivity" ? ["AIHUB_TOKEN_USER_A"] : ["AIHUB_TOKEN_USER_A", "ATTACKER_BASE_URL", "ATTACKER_API_KEY", "ATTACKER_MODEL"];
+  for (const key of keys) {
     if (!process.env[key]) problems.push(`${key} is not set`);
   }
   return problems;
@@ -75,7 +83,7 @@ export async function startRun(id: string, mode: RunMode): Promise<RunMeta> {
   if (!repo) throw new Error("PIPELINE_REPO_URL is not set");
   const revision = process.env.PIPELINE_GIT_REF || "main";
   const token = process.env.GITHUB_TOKEN;
-  const minutes = Number(process.env.SANDBOX_TIMEOUT_MINUTES || 45);
+  const minutes = mode === "connectivity" ? 5 : Number(process.env.SANDBOX_TIMEOUT_MINUTES || 45);
 
   const sandbox = await Sandbox.create({
     name: `redteam-${id.toLowerCase()}`,
@@ -90,7 +98,12 @@ export async function startRun(id: string, mode: RunMode): Promise<RunMeta> {
   });
 
   const env: Record<string, string> = { RUN_ID: id, RUN_MODE: mode };
-  if (mode === "live") {
+  if (mode === "connectivity") {
+    for (const key of ["ROE_AUTHORIZED", "ALLOWED_TARGET_HOSTS", "AIHUB_TOKEN_USER_A"]) {
+      const v = process.env[key];
+      if (v) env[key] = v;
+    }
+  } else if (mode === "live") {
     for (const key of PASS_THROUGH) {
       const v = process.env[key];
       if (v) env[key] = v;

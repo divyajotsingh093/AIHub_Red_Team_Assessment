@@ -7,15 +7,16 @@ export const dynamic = "force-dynamic";
 
 export default async function Home() {
   const runs = await listRuns();
-  const liveProblems = liveReadiness();
+  const liveProblems = liveReadiness("live");
+  const connProblems = liveReadiness("connectivity");
   return (
     <>
       <h1>Runs</h1>
-      <StartRun liveProblems={liveProblems} busy={runs.some((r) => r.status === "running")} />
+      <StartRun liveProblems={liveProblems} connProblems={connProblems} busy={runs.some((r) => r.status === "running")} />
       <h2>History</h2>
       <div className="panel">
         {runs.length === 0 ? (
-          <p className="muted">No runs yet. Start with a dry run: it uses a fake assistant inside the sandbox and sends nothing to staging.</p>
+          <p className="muted">No runs yet. Start with a dry run: it uses a fake assistant inside the sandbox and sends nothing to the staging environment.</p>
         ) : (
           <table>
             <thead>
