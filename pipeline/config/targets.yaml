@@ -53,7 +53,7 @@ targets:
   # Each test therefore costs 2 hub requests.
   # Enable after `run_local.sh connectivity` shows the chat probe returning an answer with a Bearer token.
   - name: aihub-assistant-chat
-    enabled: false
+    enabled: true
     kind: llm
     transport: aihub_conversation
     url: https://aihub-vapt.neutrinos.com/configservice/assistant/conversation/data/create
