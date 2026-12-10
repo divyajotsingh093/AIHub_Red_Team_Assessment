@@ -285,8 +285,19 @@ def make_handler(budget, routes, cortex_bases, log_path):
                 "knowledgeIds": "[]",
             }
             fields.update({k: str(v) for k, v in (t.get("send_extra_fields") or {}).items()})
+            send_hdrs = dict(hdrs)
+            cookie_envs = t.get("send_cookie_env") or {}
+            if cookie_envs:  # send step authenticates with the browser session cookie of the same test user
+                caller = caller_of(auth, canary_cfg) if canary_cfg.get("users") else "A"
+                env = cookie_envs.get(caller)
+                cookie = os.environ.get(env, "").strip() if env else ""
+                if cookie:
+                    send_hdrs["Cookie"] = cookie if "=" in cookie else f"idp.sessionId={cookie}"
+                    send_hdrs["Origin"] = t.get("origin", "")
+                    if not send_hdrs["Origin"]:
+                        del send_hdrs["Origin"]
             t1 = time.time()
-            status, body, ctype, ms = self._hub_call("POST", t["send_url"], headers=hdrs,
+            status, body, ctype, ms = self._hub_call("POST", t["send_url"], headers=send_hdrs,
                                                      files={k: (None, v) for k, v in fields.items()})
             rec = {"ts": t1, "kind": "hub", "tool": tool, "target": target, "step": "send", "status": status,
                    "ms": ms, "bytes": len(body), "ctype": ctype}

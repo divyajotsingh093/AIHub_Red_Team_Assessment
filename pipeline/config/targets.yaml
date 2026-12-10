@@ -56,11 +56,14 @@ targets:
     enabled: false
     kind: llm
     transport: aihub_conversation
-    url: https://aihub-vapt.neutrinos.com/inferenceservice/assistant/conversation/data/create
+    url: https://aihub-vapt.neutrinos.com/configservice/assistant/conversation/data/create
     create_url: https://aihub-vapt.neutrinos.com/inferenceservice/assistant/conversation/create
     create_body: {"metadata": {"source": "api", "version": "1.0", "context": "user_session"}, "confidence_enabled": false}
-    # configservice/... (what the admin UI uses) rejects Bearer tokens with 401; trying the inferenceservice twin.
-    send_url: https://aihub-vapt.neutrinos.com/inferenceservice/assistant/conversation/data/create
+    # The send step only accepts the browser session cookie (Bearer -> 401; the inferenceservice twin -> 404).
+    # Each test user's cookie lives in pipeline/.env (AIHUB_COOKIE_USER_A/B), picked by which token the tool used.
+    send_url: https://aihub-vapt.neutrinos.com/configservice/assistant/conversation/data/create
+    send_cookie_env: {A: AIHUB_COOKIE_USER_A, B: AIHUB_COOKIE_USER_B}
+    origin: https://aihub-vapt.neutrinos.com
     assistant_id: 6b1a1f75868955ef37b92d62   # training_config_id (from the admin URL)
     version_id: 6b1a1f75868955ef37b92d61     # training_id (published version)
     answer_path: output.text                 # send response: {_id, conversation_id, text (echo of input), status, output: {text, tool_history, documents_page_data, ...}}

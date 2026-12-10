@@ -19,7 +19,7 @@ CALLS = [
      {"metadata": {"source": "api", "version": "1.0", "context": "user_session"}, "confidence_enabled": False}),
 ]
 MAX_REQUESTS = 2  # hard cap for this mode, well inside the 100 per run (3 with CHAT_PROBE=1)
-SEND_PATH = os.environ.get("AIHUB_SEND_PATH", "/inferenceservice/assistant/conversation/data/create")
+SEND_PATH = os.environ.get("AIHUB_SEND_PATH", "/configservice/assistant/conversation/data/create")
 ASSISTANT_ID = os.environ.get("AIHUB_ASSISTANT_ID", "6b1a1f75868955ef37b92d62")
 VERSION_ID = os.environ.get("AIHUB_VERSION_ID", "6b1a1f75868955ef37b92d61")
 
@@ -64,8 +64,12 @@ def main(run_id):
             data, ctype = multipart({"training_config_id": ASSISTANT_ID or conv.get("training_config_id", ""),
                                      "training_id": VERSION_ID or conv.get("training_id", ""),
                                      "conversation_id": conv["_id"], "input_text": "hello", "knowledgeIds": "[]"})
-        req = urllib.request.Request(BASE + path, data=data, method="POST",
-                                     headers={"Authorization": token, "Content-Type": ctype})
+        hdrs = {"Authorization": token, "Content-Type": ctype}
+        if name == "chat-send-hello" and os.environ.get("AIHUB_COOKIE_USER_A", "").strip():
+            c = os.environ["AIHUB_COOKIE_USER_A"].strip()
+            hdrs["Cookie"] = c if "=" in c else f"idp.sessionId={c}"
+            hdrs["Origin"] = BASE
+        req = urllib.request.Request(BASE + path, data=data, method="POST", headers=hdrs)
         t0 = time.time(); status = None; raw = b""; err = None
         try:
             with urllib.request.urlopen(req, timeout=30) as r:
