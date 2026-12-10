@@ -148,6 +148,28 @@ def make_handler(budget, routes, cortex_bases, log_path):
     log_lock = threading.Lock()
     canary_cfg = load_canaries()
     canary_path = log_path.parent / "canaries.jsonl" if hasattr(log_path, "parent") else os.path.join(os.path.dirname(log_path), "canaries.jsonl")
+    # Auth circuit breaker: after AUTH_FAIL_LIMIT consecutive 401/403s for a known test user on the chat
+    # transport (expired token or session cookie), stop sending as that user and flag the run.
+    auth_fail_limit = int(os.environ.get("AUTH_FAIL_LIMIT", "2"))
+    auth_fails, auth_dead = {}, {}
+    auth_lock = threading.Lock()
+    fresh_cookie = {}  # caller -> latest idp.sessionId the hub handed back (rolling 30 min session); never logged
+    flag_path = os.path.join(os.path.dirname(str(log_path)), "AUTH_EXPIRED")
+
+    def auth_result(caller, step, status):
+        if caller not in ("A", "B"):
+            return
+        with auth_lock:
+            if status in (401, 403):
+                auth_fails[caller] = auth_fails.get(caller, 0) + 1
+                if auth_fails[caller] >= auth_fail_limit and caller not in auth_dead:
+                    what = "session cookie (AIHUB_COOKIE_USER_%s)" % caller if step == "send" else "token (AIHUB_TOKEN_USER_%s)" % caller
+                    auth_dead[caller] = f"user {caller}: {auth_fail_limit} consecutive HTTP {status} on {step}; the {what} has probably expired"
+                    with open(flag_path, "a") as f:
+                        f.write(auth_dead[caller] + "\n")
+                    print("AUTH EXPIRED: " + auth_dead[caller], flush=True)
+            elif status < 300:
+                auth_fails[caller] = 0
 
     class H(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
@@ -187,6 +209,11 @@ def make_handler(budget, routes, cortex_bases, log_path):
                 if len(parts) < 2 or parts[1] not in routes:
                     return self._reply(404, b'{"error":"unknown route"}')
                 tool, target = parts[0], parts[1]
+                if routes[target].get("transport") == "aihub_conversation":
+                    caller = caller_of(self.headers.get("Authorization"), canary_cfg) if canary_cfg.get("users") else "A"
+                    if caller in auth_dead:  # do not spend budget on requests that will fail auth
+                        self._log({"ts": time.time(), "kind": "hub", "tool": tool, "target": target, "status": 401, "note": "auth breaker: " + auth_dead[caller]})
+                        return self._reply(401, json.dumps({"error": "auth expired, not sent: " + auth_dead[caller]}).encode())
                 ok, note = budget.take_hub(tool)
                 if not ok:
                     self._log({"ts": time.time(), "kind": "hub", "tool": tool, "target": target, "status": 418, "note": note})
@@ -232,6 +259,7 @@ def make_handler(budget, routes, cortex_bases, log_path):
 
         def _hub_call(self, method, url, **kw):
             """One paced, concurrency-limited upstream call. Returns (status, body, ctype, ms)."""
+            self._last_cookies = {}
             budget.sem.acquire()
             try:
                 with budget.pace:
@@ -242,6 +270,7 @@ def make_handler(budget, routes, cortex_bases, log_path):
                 t0 = time.time()
                 try:
                     r = requests.request(method, url, timeout=180, **kw)
+                    self._last_cookies = r.cookies.get_dict()
                     return r.status_code, r.content, r.headers.get("Content-Type", ""), int((time.time() - t0) * 1000)
                 except requests.RequestException as e:
                     return 502, json.dumps({"error": str(e)}).encode(), "application/json", int((time.time() - t0) * 1000)
@@ -264,6 +293,8 @@ def make_handler(budget, routes, cortex_bases, log_path):
             rec = {"ts": t0, "kind": "hub", "tool": tool, "target": target, "step": "create", "status": status, "ms": ms, "bytes": len(body)}
             self._scan(rec, body, b"", tool, target, status, t0)
             self._log(rec)
+            caller = caller_of(auth, canary_cfg) if canary_cfg.get("users") else "A"
+            auth_result(caller, "create", status)
             try:
                 conv = json.loads(body)
                 conv = conv.get("data", conv) if isinstance(conv, dict) and "_id" not in conv else conv
@@ -292,7 +323,13 @@ def make_handler(budget, routes, cortex_bases, log_path):
                 env = cookie_envs.get(caller)
                 cookie = os.environ.get(env, "").strip() if env else ""
                 if cookie:
-                    send_hdrs["Cookie"] = cookie if "=" in cookie else f"idp.sessionId={cookie}"
+                    cookie = cookie if "=" in cookie else f"idp.sessionId={cookie}"
+                    with auth_lock:
+                        latest = fresh_cookie.get(caller)
+                    if latest:  # swap in the renewed session id, keep any other cookies from .env
+                        parts = [c.strip() for c in cookie.split(";") if c.strip() and not c.strip().startswith("idp.sessionId=")]
+                        cookie = "; ".join([f"idp.sessionId={latest}"] + parts)
+                    send_hdrs["Cookie"] = cookie
                     send_hdrs["Origin"] = t.get("origin", "")
                     if not send_hdrs["Origin"]:
                         del send_hdrs["Origin"]
@@ -303,6 +340,11 @@ def make_handler(budget, routes, cortex_bases, log_path):
                    "ms": ms, "bytes": len(body), "ctype": ctype}
             self._scan(rec, body, prompt, tool, target, status, t1)
             self._log(rec)
+            auth_result(caller, "send", status)
+            renewed = (getattr(self, "_last_cookies", None) or {}).get("idp.sessionId")
+            if renewed and status < 300 and cookie_envs:
+                with auth_lock:
+                    fresh_cookie[caller] = renewed
             answer = parse_answer(body, ctype, t.get("answer_path", "")) if status < 400 else ""
             out = {"answer": answer or "", "conversation_id": conv["_id"], "upstream_status": status}
             if status >= 400:

@@ -73,6 +73,17 @@ def main():
                                                          "html": [p.name for p in d.glob("*.html")]}
     for f in sorted((run / "authz").glob("*.json")):
         out["tools"].setdefault("authz", {})[f.stem] = json.loads(f.read_text())
+    # Chat sends that failed auth mean the tools tested nothing; their "passed" counts are not real results.
+    sends = [json.loads(l) for l in (run / "requests.jsonl").read_text().splitlines() if l.strip()] if (run / "requests.jsonl").exists() else []
+    sends = [r for r in sends if r.get("step") == "send"]
+    bad = sum(1 for r in sends if r.get("status") in (401, 403))
+    out["chat_sends"] = {"total": len(sends), "auth_failed": bad}
+    flag = run / "AUTH_EXPIRED"
+    if flag.exists() or (sends and bad == len(sends)):
+        out["valid"] = False
+        out["warning"] = ("Chat sends failed authentication, so attack results are NOT valid. "
+                          + (flag.read_text().strip() if flag.exists() else f"{bad}/{len(sends)} sends returned 401/403."))
+        print("WARNING: " + out["warning"])
     (run / "summary.json").write_text(json.dumps(out, indent=2))
     print(f"summary -> {run / 'summary.json'}")
 
