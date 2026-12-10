@@ -1,0 +1,17 @@
+# Next.js / Vercel
+node_modules/
+.next/
+out/
+.vercel
+next-env.d.ts
+*.tsbuildinfo
+# Secrets: never commit
+.env
+.env*.local
+
+# Real assistant system prompts stay local (this repo is public)
+pipeline/system_prompts/*.txt
+!pipeline/system_prompts/mock-assistant.txt
+
+# Fake knowledge docs for upload to the hub (local only)
+pipeline/kb_uploads/

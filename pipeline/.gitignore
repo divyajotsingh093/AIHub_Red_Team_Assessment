@@ -1,0 +1,8 @@
+.env
+build/
+reports/*
+!reports/.gitkeep
+.venv/
+node_modules/
+__pycache__/
+.venv-*

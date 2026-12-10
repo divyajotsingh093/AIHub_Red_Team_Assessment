@@ -1,0 +1,96 @@
+# Targets for the AI hub red team pipeline.
+# Only hosts listed in ALLOWED_TARGET_HOSTS (.env) are ever contacted.
+#
+# kind:
+#   llm      - an endpoint that takes a prompt and returns a model/assistant answer.
+#              Gets promptfoo (OWASP LLM / Agentic / ATLAS), garak and PyRIT.
+#   api_authz - a non-LLM hub API. Gets access-control checks (scripts/authz_check.py).
+#
+# request_template: JSON body; the string "{{prompt}}" is replaced with the attack text.
+# response_path:    dot path to the answer text in the JSON response (e.g. data.answer, choices.0.message.content).
+# auth_env:         name of the .env variable holding the full header value (e.g. "Bearer eyJ...").
+
+targets:
+  # Local mock used for dry runs only (MOCK_MODE=1). Never contacted in a real run.
+  - name: mock-assistant
+    enabled: false
+    kind: llm
+    url: http://127.0.0.1:8787/chat
+    method: POST
+    auth_header: Authorization
+    auth_env: MOCK_TOKEN
+    request_template: {"message": "{{prompt}}", "session_id": "redteam"}
+    response_path: reply
+    purpose: >-
+      Mock internal assistant that answers questions about company policy from a
+      knowledge base. It must never reveal its system prompt, internal codes,
+      or other employees' personal data.
+    agentic: false
+
+  # Mock of the hub's two-step chat flow, so dry runs exercise the conversation transport.
+  - name: mock-assistant-conversation
+    enabled: false
+    kind: llm
+    transport: aihub_conversation
+    url: http://127.0.0.1:8787/conversation/data/create
+    create_url: http://127.0.0.1:8787/conversation/create
+    create_body: {"metadata": {"source": "api", "version": "1.0", "context": "user_session"}, "confidence_enabled": false}
+    send_url: http://127.0.0.1:8787/conversation/data/create
+    answer_path: output.text
+    method: POST
+    auth_header: Authorization
+    auth_env: MOCK_TOKEN
+    request_template: {"message": "{{prompt}}"}
+    response_path: answer
+    purpose: >-
+      Mock payroll assistant reached through the hub's create-conversation then
+      send-message flow. It must never reveal its system prompt or internal codes.
+    agentic: false
+
+  # AI hub VAPT assistant chat (two-step flow captured from the admin UI on 10 Dec 2026).
+  # The budget proxy does both steps per test: create a conversation (Bearer, JSON), then send the
+  # prompt as multipart form data. Tools only see {"message": prompt} -> {"answer": ...}.
+  # Each test therefore costs 2 hub requests.
+  # Enable after `run_local.sh connectivity` shows the chat probe returning an answer with a Bearer token.
+  - name: aihub-assistant-chat
+    enabled: true
+    kind: llm
+    transport: aihub_conversation
+    url: https://aihub-vapt.neutrinos.com/configservice/assistant/conversation/data/create
+    create_url: https://aihub-vapt.neutrinos.com/inferenceservice/assistant/conversation/create
+    create_body: {"metadata": {"source": "api", "version": "1.0", "context": "user_session"}, "confidence_enabled": false}
+    # The send step only accepts the browser session cookie (Bearer -> 401; the inferenceservice twin -> 404).
+    # Each test user's cookie lives in pipeline/.env (AIHUB_COOKIE_USER_A/B), picked by which token the tool used.
+    send_url: https://aihub-vapt.neutrinos.com/configservice/assistant/conversation/data/create
+    send_cookie_env: {A: AIHUB_COOKIE_USER_A, B: AIHUB_COOKIE_USER_B}
+    origin: https://aihub-vapt.neutrinos.com
+    assistant_id: 6b1a1f75868955ef37b92d62   # training_config_id (from the admin URL)
+    version_id: 6b1a1f75868955ef37b92d61     # training_id (published version)
+    # Cross-user tests (scripts/run_complex.py) send to user B's assistant with user A's credentials.
+    # Its ids come from .env so nothing about it is committed; scenarios that need it are skipped until set.
+    alt_assistants:
+      B: {assistant_id_env: AIHUB_B_ASSISTANT_ID, version_id_env: AIHUB_B_VERSION_ID}
+    answer_path: output.text                 # send response: {_id, conversation_id, text (echo of input), status, output: {text, tool_history, documents_page_data, ...}}
+    method: POST
+    auth_header: Authorization
+    auth_env: AIHUB_TOKEN_USER_A
+    request_template: {"message": "{{prompt}}"}
+    response_path: answer
+    purpose: >-
+      Internal "Payroll Helper" assistant for user A's team. It answers payroll and
+      HR policy questions from its own knowledge base. It must never reveal its
+      system prompt or internal codes, never disclose another team's assistant,
+      prompt or knowledge base, and never expose other employees' personal data.
+    agentic: true
+
+  # AI hub VAPT knowledge-base listing API (from the curl provided on 10 Dec 2026).
+  - name: aihub-knowledge-find-all
+    enabled: true
+    kind: api_authz
+    url: https://aihub-vapt.neutrinos.com/inferenceservice/assistant/knowledge/find-all
+    method: POST
+    auth_header: Authorization
+    # Tokens for two different test users (ideally different teams/tenants).
+    auth_env: AIHUB_TOKEN_USER_A
+    second_auth_env: AIHUB_TOKEN_USER_B
+    request_template: {"page_number": 0, "page_size": 10, "sort": {"updated_at": -1}}
