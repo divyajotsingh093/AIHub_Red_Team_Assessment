@@ -63,14 +63,27 @@ def main():
                 for key in list(c):
                     c[key] = base.get(key, 0) + 2 * (c[key] - base.get(key, 0))
 
-    total = sum(by_tool.values())
+    if any(t.get("transport") == "aihub_conversation" for t in llm):
+        import run_complex
+        for sc in run_complex.load_scenarios():
+            k = run_complex.cost(sc)
+            if not run_complex.unmet(sc, os.environ.get("RUN_ID", "plan")):
+                by_tool["complex"] += k
+                by_cat[sc["category"]] += k
+            else:
+                by_tool["complex (skipped now)"] += k
+
+    total = sum(v for k, v in by_tool.items() if "skipped" not in k)
     alloc = b["allocation"]
     print(f"Targets: {len(llm)} LLM endpoint(s): {[t['name'] for t in llm]}; {len(api)} API endpoint(s): {[t['name'] for t in api]}")
     print(f"\nPlanned requests to the AI hub by tool (cap {b['total_target_requests']}, reserve {alloc.get('reserve', 0)}):")
-    for tool in ("authz", "scope", "pyrit", "garak", "promptfoo"):
+    for tool in ("authz", "complex", "scope", "pyrit", "garak", "promptfoo"):
         flag = "  <-- over its share, will draw on reserve or be cut off" if by_tool[tool] > alloc.get(tool, 0) else ""
         print(f"  {tool:<10} {by_tool[tool]:>4}   (share {alloc.get(tool, 0)}){flag}")
     print(f"  {'TOTAL':<10} {total:>4}")
+    if by_tool.get("complex (skipped now)"):
+        print(f"  (+{by_tool['complex (skipped now)']} more if the skipped complex scenarios' requirements are met; "
+              "run `python scripts/run_complex.py --plan` for the list)")
     print("\nBy risk category:")
     for cat, n in by_cat.most_common():
         print(f"  {cat:<32} {n:>4}")

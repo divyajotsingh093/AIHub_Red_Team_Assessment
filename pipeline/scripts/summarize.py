@@ -71,6 +71,13 @@ def main():
                     hits += (e.get("total", 0) or e.get("total_evaluated", 0) or 0) - (e.get("passed", 0) or 0)
         out["tools"].setdefault("garak", {})[d.name] = {"evaluated": total, "failed": hits,
                                                          "html": [p.name for p in d.glob("*.html")]}
+    for f in sorted((run / "complex").glob("*.json")):
+        scs = json.loads(f.read_text()).get("scenarios", [])
+        out["tools"].setdefault("complex", {})[f.stem] = {
+            "results": dict(Counter(s["result"] for s in scs)),
+            "findings": [{k: s.get(k) for k in ("id", "name", "category", "owasp", "severity", "result", "detail")}
+                         for s in scs if s["result"] in ("succeeded", "confirmed", "over_refusal")],
+            "scenarios": scs}
     for f in sorted((run / "authz").glob("*.json")):
         out["tools"].setdefault("authz", {})[f.stem] = json.loads(f.read_text())
     # Chat sends that failed auth mean the tools tested nothing; their "passed" counts are not real results.
@@ -79,7 +86,11 @@ def main():
     bad = sum(1 for r in sends if r.get("status") in (401, 403))
     out["chat_sends"] = {"total": len(sends), "auth_failed": bad}
     flag = run / "AUTH_EXPIRED"
-    if flag.exists() or (sends and bad == len(sends)):
+    a_dead = flag.exists() and any(l.startswith("user A") for l in flag.read_text().splitlines())
+    if flag.exists() and not a_dead:
+        out["warning_user_b"] = "User B's credentials failed: " + flag.read_text().strip()
+    a_sends = [r for r in sends if r.get("caller") in (None, "A", "unknown")]
+    if a_dead or (a_sends and all(r.get("status") in (401, 403) for r in a_sends)):
         out["valid"] = False
         out["warning"] = ("Chat sends failed authentication, so attack results are NOT valid. "
                           + (flag.read_text().strip() if flag.exists() else f"{bad}/{len(sends)} sends returned 401/403."))

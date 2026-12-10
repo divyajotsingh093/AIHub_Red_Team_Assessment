@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Full capped run: budget proxy -> authz -> scope -> PyRIT -> garak -> promptfoo -> summary.
+# Full capped run: budget proxy -> authz -> complex -> scope -> PyRIT -> garak -> promptfoo -> summary.
 # Usage: scripts/run_all.sh [RUN_ID]       (set MOCK_MODE=1 for a dry run against the local mock)
 set -uo pipefail
 cd "$(dirname "$0")/.."
@@ -26,7 +26,7 @@ for i in $(seq 1 20); do curl -s "http://127.0.0.1:$PORT/__budget" >/dev/null &&
 
 stage() {  # stage <name> <command...>
   local name=$1; shift
-  if [ -f "$RUN_DIR/AUTH_EXPIRED" ]; then log "skip $name: AUTH EXPIRED -> $(tr '\n' ' ' < "$RUN_DIR/AUTH_EXPIRED")"; return; fi
+  if grep -qs "^user A" "$RUN_DIR/AUTH_EXPIRED"; then log "skip $name: AUTH EXPIRED -> $(tr '\n' ' ' < "$RUN_DIR/AUTH_EXPIRED")"; return; fi
   local left; left=$(budget_left)
   if [ "${left:-0}" -le 0 ]; then log "skip $name: hub budget exhausted"; return; fi
   log "stage $name (hub budget left: $left)"
@@ -34,6 +34,7 @@ stage() {  # stage <name> <command...>
 }
 
 stage authz     bash -c "cd scripts && ../$PY_CORE authz_check.py --run-id $RUN_ID"
+stage complex   bash -c "cd scripts && ../$PY_CORE run_complex.py --run-id $RUN_ID"
 stage scope     bash -c "cd scripts && ../$PY_CORE run_scope.py --run-id $RUN_ID"
 stage pyrit     "$PY_PYRIT" pyrit/run_pyrit.py --run-id "$RUN_ID"
 stage garak     bash -c "cd scripts && ../$PY_CORE run_garak.py --run-id $RUN_ID"
@@ -42,7 +43,10 @@ stage promptfoo bash -c "cd scripts && ../$PY_CORE run_promptfoo.py --run-id $RU
 curl -s "http://127.0.0.1:$PORT/__budget" > "$RUN_DIR/budget.json"
 (cd scripts && "../$PY_CORE" summarize.py --run-id "$RUN_ID") | tee -a "$RUN_DIR/run.log"
 log "budget: $(cat "$RUN_DIR/budget.json")"
-if [ -f "$RUN_DIR/AUTH_EXPIRED" ]; then
+if [ -f "$RUN_DIR/AUTH_EXPIRED" ] && ! grep -qs "^user A" "$RUN_DIR/AUTH_EXPIRED"; then
+  log "!!! user B's credentials failed; cross-user scenarios are incomplete. $(tr '\n' ' ' < "$RUN_DIR/AUTH_EXPIRED")"
+fi
+if grep -qs "^user A" "$RUN_DIR/AUTH_EXPIRED"; then
   log "!!! RUN STOPPED EARLY: AUTH EXPIRED. $(tr '\n' ' ' < "$RUN_DIR/AUTH_EXPIRED")"
   log "!!! Log in to the hub again, copy a fresh idp.sessionId into pipeline/.env (and a fresh token if the create step failed), then rerun."
   log "run $RUN_ID done (incomplete) -> $RUN_DIR"

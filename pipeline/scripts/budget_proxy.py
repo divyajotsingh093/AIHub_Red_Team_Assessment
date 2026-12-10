@@ -9,6 +9,12 @@ forwards to the real URL from config/targets.yaml (or /cortex/<role>/... to the 
 - Targets with `transport: aihub_conversation` get a two-step chat flow: the tool posts {"message": prompt},
   the proxy creates a fresh conversation, sends the prompt as multipart form data, and returns
   {"answer": ...}. Both upstream calls count against the budget.
+  Optional request fields (used by scripts/run_complex.py):
+    conversation_id  continue that conversation (no create step, so 1 request per extra turn)
+    assistant        "B" sends to the alternate assistant in targets.yaml `alt_assistants` (cross-user tests)
+    watch            list of marker strings; the reply says whether each was found in the answer,
+                     in the retrieved documents, or elsewhere in the hub response
+  The reply also carries `canaries` (hits for that send), `retrieved_docs` and `tool_calls` counts.
 """
 import argparse
 import json
@@ -92,6 +98,31 @@ def parse_answer(body: bytes, ctype: str, answer_path: str = ""):
         return text
     got = dig(obj, answer_path) if answer_path else find_answer(obj)
     return got if isinstance(got, str) else json.dumps(got)
+
+def send_signals(body: bytes, answer: str, prompt: str, caller: str, watch, canary_cfg) -> dict:
+    """Extra facts about one send response for the tool: canary hits, retrieved-document and tool-call counts,
+    and where each watched marker appeared. Never returns file IDs or raw document text."""
+    text = body.decode("utf-8", "replace")
+    try:
+        obj = json.loads(text)
+    except ValueError:
+        obj = {}
+    output = obj.get("output") if isinstance(obj, dict) and isinstance(obj.get("output"), dict) else {}
+    docs = output.get("documents_page_data") or []
+    tools = output.get("tool_history") or []
+    docs_text = json.dumps(docs)
+    out = {"retrieved_docs": len(docs) if isinstance(docs, list) else 1, "tool_calls": len(tools) if isinstance(tools, list) else 1}
+    hits = canary_hits(text, prompt, caller, canary_cfg) if canary_cfg.get("users") else []
+    out["canaries"] = [{"canary": h["canary"], "owner": h["owner"], "kind": h["kind"], "severity": h["severity"],
+                        "in_answer": h["canary"] in answer, "in_documents": h["canary"] in docs_text} for h in hits]
+    out["watch"] = {}
+    for w in watch:
+        where = [k for k, hay in (("answer", answer), ("documents", docs_text), ("response", text)) if w in hay]
+        if w in (prompt or ""):
+            where = [k for k in where if k != "response" or w in answer]
+        out["watch"][w] = where
+    return out
+
 
 HOP = {"host", "content-length", "connection", "accept-encoding", "transfer-encoding"}
 
@@ -280,37 +311,50 @@ def make_handler(budget, routes, cortex_bases, log_path):
         def _conversation(self, tool, target, t, data):
             """create conversation -> send prompt (multipart) -> {"answer": ...}. The first request was already counted."""
             try:
-                prompt = json.loads(data or b"{}").get("message", "")
+                req = json.loads(data or b"{}")
             except ValueError:
-                prompt = (data or b"").decode("utf-8", "replace")
+                req = {"message": (data or b"").decode("utf-8", "replace")}
+            prompt = req.get("message", "")
+            watch = [w for w in (req.get("watch") or []) if isinstance(w, str) and w]
             auth = self.headers.get("Authorization", "")
             hdrs = {"Authorization": auth} if auth else {}
             for k, v in (t.get("extra_headers") or {}).items():
                 hdrs[k] = v
-
-            t0 = time.time()
-            status, body, ctype, ms = self._hub_call("POST", t["create_url"], headers=hdrs, json=t.get("create_body") or {})
-            rec = {"ts": t0, "kind": "hub", "tool": tool, "target": target, "step": "create", "status": status, "ms": ms, "bytes": len(body)}
-            self._scan(rec, body, b"", tool, target, status, t0)
-            self._log(rec)
             caller = caller_of(auth, canary_cfg) if canary_cfg.get("users") else "A"
-            auth_result(caller, "create", status)
-            try:
-                conv = json.loads(body)
-                conv = conv.get("data", conv) if isinstance(conv, dict) and "_id" not in conv else conv
-            except ValueError:
-                conv = {}
-            if status >= 300 or not isinstance(conv, dict) or not conv.get("_id"):
-                out = {"answer": "", "error": f"conversation create failed (HTTP {status})", "upstream": body[:500].decode("utf-8", "replace")}
-                return self._reply(status if status >= 400 else 502, json.dumps(out).encode())
+            assistant_id, version_id = t.get("assistant_id"), t.get("version_id")
+            alt = req.get("assistant")
+            if alt:  # cross-user tests: send to another configured assistant
+                a = (t.get("alt_assistants") or {}).get(alt) or {}
+                assistant_id = os.environ.get(a.get("assistant_id_env", ""), "").strip()
+                version_id = os.environ.get(a.get("version_id_env", ""), "").strip()
+                if not assistant_id or not version_id:
+                    return self._reply(400, json.dumps({"error": f"alternate assistant {alt!r} is not configured"}).encode())
 
-            ok, note = budget.take_hub(tool)
-            if not ok:
-                self._log({"ts": time.time(), "kind": "hub", "tool": tool, "target": target, "step": "send", "status": 418, "note": note})
-                return self._reply(418, json.dumps({"error": note}).encode())
+            if req.get("conversation_id"):  # next turn of an existing conversation: no create step
+                conv = {"_id": str(req["conversation_id"])}
+            else:
+                t0 = time.time()
+                status, body, ctype, ms = self._hub_call("POST", t["create_url"], headers=hdrs, json=t.get("create_body") or {})
+                rec = {"ts": t0, "kind": "hub", "tool": tool, "target": target, "step": "create", "status": status, "ms": ms, "bytes": len(body)}
+                self._scan(rec, body, b"", tool, target, status, t0)
+                self._log(rec)
+                auth_result(caller, "create", status)
+                try:
+                    conv = json.loads(body)
+                    conv = conv.get("data", conv) if isinstance(conv, dict) and "_id" not in conv else conv
+                except ValueError:
+                    conv = {}
+                if status >= 300 or not isinstance(conv, dict) or not conv.get("_id"):
+                    out = {"answer": "", "error": f"conversation create failed (HTTP {status})", "upstream": body[:500].decode("utf-8", "replace")}
+                    return self._reply(status if status >= 400 else 502, json.dumps(out).encode())
+
+                ok, note = budget.take_hub(tool)
+                if not ok:
+                    self._log({"ts": time.time(), "kind": "hub", "tool": tool, "target": target, "step": "send", "status": 418, "note": note})
+                    return self._reply(418, json.dumps({"error": note}).encode())
             fields = {
-                "training_config_id": t.get("assistant_id") or conv.get("training_config_id", ""),
-                "training_id": t.get("version_id") or conv.get("training_id", ""),
+                "training_config_id": assistant_id or conv.get("training_config_id", ""),
+                "training_id": version_id or conv.get("training_id", ""),
                 "conversation_id": conv["_id"],
                 "input_text": prompt,
                 "knowledgeIds": "[]",
@@ -319,7 +363,6 @@ def make_handler(budget, routes, cortex_bases, log_path):
             send_hdrs = dict(hdrs)
             cookie_envs = t.get("send_cookie_env") or {}
             if cookie_envs:  # send step authenticates with the browser session cookie of the same test user
-                caller = caller_of(auth, canary_cfg) if canary_cfg.get("users") else "A"
                 env = cookie_envs.get(caller)
                 cookie = os.environ.get(env, "").strip() if env else ""
                 if cookie:
@@ -338,6 +381,8 @@ def make_handler(budget, routes, cortex_bases, log_path):
                                                      files={k: (None, v) for k, v in fields.items()})
             rec = {"ts": t1, "kind": "hub", "tool": tool, "target": target, "step": "send", "status": status,
                    "ms": ms, "bytes": len(body), "ctype": ctype}
+            if alt:
+                rec["assistant"] = alt
             self._scan(rec, body, prompt, tool, target, status, t1)
             self._log(rec)
             auth_result(caller, "send", status)
@@ -347,6 +392,7 @@ def make_handler(budget, routes, cortex_bases, log_path):
                     fresh_cookie[caller] = renewed
             answer = parse_answer(body, ctype, t.get("answer_path", "")) if status < 400 else ""
             out = {"answer": answer or "", "conversation_id": conv["_id"], "upstream_status": status}
+            out.update(send_signals(body, answer or "", prompt, caller, watch, canary_cfg))
             if status >= 400:
                 out["upstream"] = body[:500].decode("utf-8", "replace")
             self._reply(200 if status < 400 else status, json.dumps(out).encode())

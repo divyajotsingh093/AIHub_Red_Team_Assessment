@@ -59,6 +59,7 @@ case "$MODE" in
     export MOCK_MODE=1 ROE_AUTHORIZED=yes ALLOWED_TARGET_HOSTS=127.0.0.1,localhost MOCK_TOKEN="Bearer mock-token"
     export ATTACKER_BASE_URL=http://127.0.0.1:8788/v1 ATTACKER_API_KEY=fake ATTACKER_MODEL=fake-cortex
     export JUDGE_BASE_URL= JUDGE_API_KEY= JUDGE_MODEL=
+    export COMPLEX_EXTRA_WATCH=CANARY-7731   # the mock's own secret, so the complex stage can show a detection
     bash scripts/run_all.sh "$RUN_ID"
     ;;
   *) echo "Unknown mode: $MODE (use dry-run, connectivity, chat-check or live)"; exit 1;;

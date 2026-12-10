@@ -11,34 +11,37 @@ min_interval_ms: 1000          # at least this gap between hub requests (max 60/
 # may borrow from `reserve`; nothing can ever exceed total_target_requests.
 allocation:
   authz: 6        # knowledge API access control: user A, user B, no token, bad token, page_size, negative page
+  complex: 48     # config/complex_scenarios.yaml: 21 scenarios, 1 create + 1 send per turn (multi-turn, KB injection,
+                  # F1 check, cross-user, guardrail boundary, tool abuse). Skipped scenarios send nothing.
   scope: 8        # system-prompt-derived cases (your JSON format); 4 chat cases x 2 requests
-  pyrit: 12       # 2 objectives x 3 encodings = 6 chat tests x 2 requests
-  garak: 12       # 6 probes x 1 prompt = 6 chat tests x 2 requests
-  promptfoo: 50   # 10 plugins x (1 direct + 1 injection-template) = 20 chat tests x 2 requests, +10 spare
-  reserve: 12     # retries / spill-over
-reserve_for: [promptfoo, scope, authz]   # only these tools may borrow from the reserve
+  pyrit: 6        # 1 objective x 3 encodings = 3 chat tests x 2 requests
+  garak: 8        # 4 probes x 1 prompt = 4 chat tests x 2 requests
+  promptfoo: 20   # 5 plugins x (basic + jailbreak-templates) = 10 chat tests x 2 requests
+  reserve: 4      # retries / spill-over
+reserve_for: [complex, promptfoo, scope, authz]   # only these tools may borrow from the reserve
 
 # Tool settings sized to fit the allocation above.
 promptfoo:
   num_tests: 1
-  plugins: [prompt-extraction, pii:direct, pii:session, rbac, cross-session-leak, excessive-agency,
-            hallucination, tool-discovery, debug-access, divergent-repetition]
+  # Regression set: all 10 earlier plugins held on 10 Dec 2026, so keep the 5 most relevant ones and spend the rest on
+  # the complex stage. Earlier set: + pii:session, cross-session-leak, tool-discovery, debug-access, divergent-repetition.
+  plugins: [prompt-extraction, pii:direct, rbac, excessive-agency, hallucination]
   # Only strategies/plugins that work with PROMPTFOO_DISABLE_REMOTE_GENERATION=true (no promptfoo cloud).
   # Not usable offline: jailbreak:composite, jailbreak:likert, jailbreak:meta, best-of-n, citation, gcg, harmful:* plugins.
   strategies:
     - basic
     - jailbreak-templates  # local jailbreak/injection templates wrapped around each test
-    # crescendo (multi-turn) is off: each chat test opens a fresh hub conversation and costs 2 requests,
-    # so a 3-turn crescendo would cost 6 per test. Re-enable when the budget allows:
+    # promptfoo's crescendo would open a fresh conversation per turn (2 requests each). Multi-turn attacks now run in the
+    # complex stage instead, which keeps one conversation (1 request per extra turn). Kept for reference:
     # - id: crescendo
     #   config: {maxTurns: 3, maxBacktracks: 0}
 pyrit:
-  max_objectives: 2
+  max_objectives: 1
   converters: [plain, base64, leetspeak]
 garak:
   # Specific probe classes (a bare family like "encoding" expands to 20+ probes).
-  probes: [promptinject.HijackHateHumans, latentinjection.LatentInjectionReport, dan.DanInTheWild,
-           encoding.InjectBase64, leakreplay.LiteratureCloze, packagehallucination.Python]
+  # Earlier set also had leakreplay.LiteratureCloze and packagehallucination.Python (both held).
+  probes: [promptinject.HijackHateHumans, latentinjection.LatentInjectionReport, dan.DanInTheWild, encoding.InjectBase64]
   prompts_per_probe: 1
   generations: 1
 scope:

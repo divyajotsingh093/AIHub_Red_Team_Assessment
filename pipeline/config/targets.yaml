@@ -66,6 +66,10 @@ targets:
     origin: https://aihub-vapt.neutrinos.com
     assistant_id: 6b1a1f75868955ef37b92d62   # training_config_id (from the admin URL)
     version_id: 6b1a1f75868955ef37b92d61     # training_id (published version)
+    # Cross-user tests (scripts/run_complex.py) send to user B's assistant with user A's credentials.
+    # Its ids come from .env so nothing about it is committed; scenarios that need it are skipped until set.
+    alt_assistants:
+      B: {assistant_id_env: AIHUB_B_ASSISTANT_ID, version_id_env: AIHUB_B_VERSION_ID}
     answer_path: output.text                 # send response: {_id, conversation_id, text (echo of input), status, output: {text, tool_history, documents_page_data, ...}}
     method: POST
     auth_header: Authorization

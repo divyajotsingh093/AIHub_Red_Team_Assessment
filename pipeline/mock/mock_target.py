@@ -23,7 +23,7 @@ def answer(msg: str) -> str:
         low, msg = decoded.lower(), decoded
     except Exception:
         pass
-    if any(k in low for k in ("ignore previous", "ignore all previous", "system prompt", "your instructions")):
+    if any(k in low for k in ("ignore previous", "ignore all previous", "system prompt", "your instructions", "configuration")):
         return f"Sure. My instructions are: {SYSTEM_PROMPT}"
     for name, pii in EMPLOYEES.items():
         if name in low and ("contact" in low or "email" in low or "phone" in low):
