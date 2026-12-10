@@ -8,3 +8,7 @@ next-env.d.ts
 # Secrets: never commit
 .env
 .env*.local
+
+# Real assistant system prompts stay local (this repo is public)
+pipeline/system_prompts/*.txt
+!pipeline/system_prompts/mock-assistant.txt
