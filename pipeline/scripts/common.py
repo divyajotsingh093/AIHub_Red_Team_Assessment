@@ -42,9 +42,14 @@ def guard(target: dict) -> None:
     if os.environ.get("ROE_AUTHORIZED", "no").lower() != "yes":
         sys.exit("ROE_AUTHORIZED is not 'yes' in .env. Refusing to run.")
     allowed = {h.strip().lower() for h in os.environ.get("ALLOWED_TARGET_HOSTS", "").split(",") if h.strip()}
-    host = (urlparse(target["url"]).hostname or "").lower()
-    if host not in allowed:
-        sys.exit(f"Host '{host}' for target '{target['name']}' is not in ALLOWED_TARGET_HOSTS. Refusing to run.")
+    for key in ("url", "create_url", "send_url"):
+        if key not in target:
+            continue
+        host = (urlparse(target[key]).hostname or "").lower()
+        if host not in allowed:
+            sys.exit(f"Host '{host}' ({key}) for target '{target['name']}' is not in ALLOWED_TARGET_HOSTS. Refusing to run.")
+    if target.get("transport") == "aihub_conversation" and not proxy_enabled():
+        sys.exit(f"Target '{target['name']}' uses the two-step conversation flow, which needs the budget proxy (USE_BUDGET_PROXY).")
     if "REPLACE" in target["url"] or "REPLACE" in str(target.get("response_path", "")):
         sys.exit(f"Target '{target['name']}' still has REPLACE placeholders in config/targets.yaml.")
     auth_env = target.get("auth_env")

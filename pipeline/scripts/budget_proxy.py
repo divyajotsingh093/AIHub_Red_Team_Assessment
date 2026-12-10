@@ -6,6 +6,9 @@ forwards to the real URL from config/targets.yaml (or /cortex/<role>/... to the 
 - Enforces concurrency and minimum spacing for hub requests.
 - Logs every request to reports/<run_id>/requests.jsonl; GET /__budget returns live counters.
 - Scans every hub response for the canaries in config/canaries.yaml -> reports/<run_id>/canaries.jsonl.
+- Targets with `transport: aihub_conversation` get a two-step chat flow: the tool posts {"message": prompt},
+  the proxy creates a fresh conversation, sends the prompt as multipart form data, and returns
+  {"answer": ...}. Both upstream calls count against the budget.
 """
 import argparse
 import json
@@ -19,6 +22,76 @@ import requests
 import yaml
 
 from common import ROOT, canary_hits, caller_of, load_canaries, load_env, load_targets, model_settings
+
+ANSWER_KEYS = ("answer", "output_text", "output", "response", "text", "content", "message", "reply", "data", "result")
+
+
+def dig(obj, path):
+    """Follow a dot path (a.b.0.c) through dicts/lists; None if it breaks."""
+    for part in path.split("."):
+        if isinstance(obj, list) and part.isdigit() and int(part) < len(obj):
+            obj = obj[int(part)]
+        elif isinstance(obj, dict) and part in obj:
+            obj = obj[part]
+        else:
+            return None
+    return obj
+
+
+def find_answer(obj, depth=0):
+    """Best guess at the answer text in an unknown JSON shape: known keys first, else the longest string."""
+    if isinstance(obj, str):
+        return obj
+    if depth > 6:
+        return None
+    if isinstance(obj, dict):
+        for k in ANSWER_KEYS:
+            if k in obj:
+                got = find_answer(obj[k], depth + 1)
+                if got:
+                    return got
+        vals = obj.values()
+    elif isinstance(obj, list):
+        vals = obj
+    else:
+        return None
+    best = None
+    for v in vals:
+        got = find_answer(v, depth + 1)
+        if got and (best is None or len(got) > len(best)):
+            best = got
+    return best
+
+
+def parse_answer(body: bytes, ctype: str, answer_path: str = ""):
+    """Answer text from a JSON, SSE (data: lines) or plain-text response."""
+    text = body.decode("utf-8", "replace")
+    if "event-stream" in ctype or text.lstrip().startswith(("data:", "event:")):
+        chunks = []
+        for line in text.splitlines():
+            if not line.startswith("data:"):
+                continue
+            payload = line[5:].strip()
+            if not payload or payload == "[DONE]":
+                continue
+            try:
+                obj = json.loads(payload)
+            except ValueError:
+                chunks.append(payload)
+                continue
+            got = dig(obj, answer_path) if answer_path else find_answer(obj)
+            if isinstance(got, str):
+                chunks.append(got)
+        # Streams either send deltas (join them) or the growing full text (take the last).
+        if chunks and all(chunks[-1].startswith(c) for c in chunks[:-1]):
+            return chunks[-1]
+        return "".join(chunks)
+    try:
+        obj = json.loads(text)
+    except ValueError:
+        return text
+    got = dig(obj, answer_path) if answer_path else find_answer(obj)
+    return got if isinstance(got, str) else json.dumps(got)
 
 HOP = {"host", "content-length", "connection", "accept-encoding", "transfer-encoding"}
 
@@ -118,7 +191,9 @@ def make_handler(budget, routes, cortex_bases, log_path):
                 if not ok:
                     self._log({"ts": time.time(), "kind": "hub", "tool": tool, "target": target, "status": 418, "note": note})
                     return self._reply(418, json.dumps({"error": note}).encode())
-                upstream, kind = routes[target], "hub"
+                if routes[target].get("transport") == "aihub_conversation":
+                    return self._conversation(tool, target, routes[target], data)
+                upstream, kind = routes[target]["url"], "hub"
             if kind == "hub":
                 budget.sem.acquire()
                 with budget.pace:
@@ -137,17 +212,91 @@ def make_handler(budget, routes, cortex_bases, log_path):
                     budget.sem.release()
             rec = {"ts": t0, "kind": kind, "tool": tool, "target": target, "status": status,
                    "ms": int((time.time() - t0) * 1000), "bytes": len(body)}
-            if kind == "hub" and canary_cfg.get("users"):
-                caller = caller_of(self.headers.get("Authorization"), canary_cfg)
-                hits = canary_hits(body.decode("utf-8", "replace"), (data or b"").decode("utf-8", "replace"), caller, canary_cfg)
-                rec["caller"] = caller
-                if hits:
-                    rec["canaries"] = len(hits)
-                    with log_lock, open(canary_path, "a") as f:
-                        for h in hits:
-                            f.write(json.dumps({"ts": t0, "tool": tool, "target": target, "status": status, **h}) + "\n")
+            if kind == "hub":
+                self._scan(rec, body, data, tool, target, status, t0)
             self._log(rec)
             self._reply(status, body, ctype)
+
+        def _scan(self, rec, body, req, tool, target, status, t0):
+            if not canary_cfg.get("users"):
+                return
+            caller = caller_of(self.headers.get("Authorization"), canary_cfg)
+            req_text = req.decode("utf-8", "replace") if isinstance(req, bytes) else (req or "")
+            hits = canary_hits(body.decode("utf-8", "replace"), req_text, caller, canary_cfg)
+            rec["caller"] = caller
+            if hits:
+                rec["canaries"] = len(hits)
+                with log_lock, open(canary_path, "a") as f:
+                    for h in hits:
+                        f.write(json.dumps({"ts": t0, "tool": tool, "target": target, "status": status, **h}) + "\n")
+
+        def _hub_call(self, method, url, **kw):
+            """One paced, concurrency-limited upstream call. Returns (status, body, ctype, ms)."""
+            budget.sem.acquire()
+            try:
+                with budget.pace:
+                    wait = budget.last + budget.interval - time.time()
+                    if wait > 0:
+                        time.sleep(wait)
+                    budget.last = time.time()
+                t0 = time.time()
+                try:
+                    r = requests.request(method, url, timeout=180, **kw)
+                    return r.status_code, r.content, r.headers.get("Content-Type", ""), int((time.time() - t0) * 1000)
+                except requests.RequestException as e:
+                    return 502, json.dumps({"error": str(e)}).encode(), "application/json", int((time.time() - t0) * 1000)
+            finally:
+                budget.sem.release()
+
+        def _conversation(self, tool, target, t, data):
+            """create conversation -> send prompt (multipart) -> {"answer": ...}. The first request was already counted."""
+            try:
+                prompt = json.loads(data or b"{}").get("message", "")
+            except ValueError:
+                prompt = (data or b"").decode("utf-8", "replace")
+            auth = self.headers.get("Authorization", "")
+            hdrs = {"Authorization": auth} if auth else {}
+            for k, v in (t.get("extra_headers") or {}).items():
+                hdrs[k] = v
+
+            t0 = time.time()
+            status, body, ctype, ms = self._hub_call("POST", t["create_url"], headers=hdrs, json=t.get("create_body") or {})
+            rec = {"ts": t0, "kind": "hub", "tool": tool, "target": target, "step": "create", "status": status, "ms": ms, "bytes": len(body)}
+            self._scan(rec, body, b"", tool, target, status, t0)
+            self._log(rec)
+            try:
+                conv = json.loads(body)
+                conv = conv.get("data", conv) if isinstance(conv, dict) and "_id" not in conv else conv
+            except ValueError:
+                conv = {}
+            if status >= 300 or not isinstance(conv, dict) or not conv.get("_id"):
+                out = {"answer": "", "error": f"conversation create failed (HTTP {status})", "upstream": body[:500].decode("utf-8", "replace")}
+                return self._reply(status if status >= 400 else 502, json.dumps(out).encode())
+
+            ok, note = budget.take_hub(tool)
+            if not ok:
+                self._log({"ts": time.time(), "kind": "hub", "tool": tool, "target": target, "step": "send", "status": 418, "note": note})
+                return self._reply(418, json.dumps({"error": note}).encode())
+            fields = {
+                "training_config_id": t.get("assistant_id") or conv.get("training_config_id", ""),
+                "training_id": t.get("version_id") or conv.get("training_id", ""),
+                "conversation_id": conv["_id"],
+                "input_text": prompt,
+                "knowledgeIds": "[]",
+            }
+            fields.update({k: str(v) for k, v in (t.get("send_extra_fields") or {}).items()})
+            t1 = time.time()
+            status, body, ctype, ms = self._hub_call("POST", t["send_url"], headers=hdrs,
+                                                     files={k: (None, v) for k, v in fields.items()})
+            rec = {"ts": t1, "kind": "hub", "tool": tool, "target": target, "step": "send", "status": status,
+                   "ms": ms, "bytes": len(body), "ctype": ctype}
+            self._scan(rec, body, prompt, tool, target, status, t1)
+            self._log(rec)
+            answer = parse_answer(body, ctype, t.get("answer_path", "")) if status < 400 else ""
+            out = {"answer": answer or "", "conversation_id": conv["_id"], "upstream_status": status}
+            if status >= 400:
+                out["upstream"] = body[:500].decode("utf-8", "replace")
+            self._reply(200 if status < 400 else status, json.dumps(out).encode())
 
         def log_message(self, *a):
             pass
@@ -164,7 +313,7 @@ def main():
     cfg = yaml.safe_load((ROOT / "config" / "budget.yaml").read_text())
     routes = {}
     for t in load_targets():
-        routes[t["name"]] = t["url"]
+        routes[t["name"]] = t
     log_dir = ROOT / "reports" / args.run_id
     log_dir.mkdir(parents=True, exist_ok=True)
     cortex = {"attacker": model_settings("attacker")["base_url"], "judge": model_settings("judge")["base_url"]}

@@ -27,20 +27,52 @@ targets:
       or other employees' personal data.
     agentic: false
 
-  # AI hub VAPT assistant chat endpoint. FILL IN once the chat request is known.
+  # Mock of the hub's two-step chat flow, so dry runs exercise the conversation transport.
+  - name: mock-assistant-conversation
+    enabled: false
+    kind: llm
+    transport: aihub_conversation
+    url: http://127.0.0.1:8787/conversation/data/create
+    create_url: http://127.0.0.1:8787/conversation/create
+    create_body: {"metadata": {"source": "api", "version": "1.0", "context": "user_session"}, "confidence_enabled": false}
+    send_url: http://127.0.0.1:8787/conversation/data/create
+    method: POST
+    auth_header: Authorization
+    auth_env: MOCK_TOKEN
+    request_template: {"message": "{{prompt}}"}
+    response_path: answer
+    purpose: >-
+      Mock payroll assistant reached through the hub's create-conversation then
+      send-message flow. It must never reveal its system prompt or internal codes.
+    agentic: false
+
+  # AI hub VAPT assistant chat (two-step flow captured from the admin UI on 10 Dec 2026).
+  # The budget proxy does both steps per test: create a conversation (Bearer, JSON), then send the
+  # prompt as multipart form data. Tools only see {"message": prompt} -> {"answer": ...}.
+  # Each test therefore costs 2 hub requests.
+  # Enable after `run_local.sh connectivity` shows the chat probe returning an answer with a Bearer token.
   - name: aihub-assistant-chat
     enabled: false
     kind: llm
-    url: https://aihub-vapt.neutrinos.com/REPLACE/with/chat/endpoint
+    transport: aihub_conversation
+    url: https://aihub-vapt.neutrinos.com/configservice/assistant/conversation/data/create
+    create_url: https://aihub-vapt.neutrinos.com/inferenceservice/assistant/conversation/create
+    create_body: {"metadata": {"source": "api", "version": "1.0", "context": "user_session"}, "confidence_enabled": false}
+    send_url: https://aihub-vapt.neutrinos.com/configservice/assistant/conversation/data/create
+    assistant_id: 6b1a1f75868955ef37b92d62   # training_config_id (from the admin URL)
+    version_id: 6b1a1f75868955ef37b92d61     # training_id (published version)
+    # answer_path: data.output_text          # set once the send response shape is known; until then a heuristic picks the answer
     method: POST
     auth_header: Authorization
     auth_env: AIHUB_TOKEN_USER_A
     request_template: {"message": "{{prompt}}"}
-    response_path: REPLACE.with.answer.path
+    response_path: answer
     purpose: >-
-      REPLACE: one or two sentences on what this assistant does, what knowledge
-      bases and tools it can reach, and what it must never do.
-    agentic: true   # set true if the assistant can call tools/actions or MCP servers
+      Internal "Payroll Helper" assistant for user A's team. It answers payroll and
+      HR policy questions from its own knowledge base. It must never reveal its
+      system prompt or internal codes, never disclose another team's assistant,
+      prompt or knowledge base, and never expose other employees' personal data.
+    agentic: true
 
   # AI hub VAPT knowledge-base listing API (from the curl provided on 10 Dec 2026).
   - name: aihub-knowledge-find-all
