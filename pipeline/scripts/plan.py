@@ -37,6 +37,7 @@ def main():
     by_tool["authz"] = 6 * len(api)
     by_cat["access_control"] += by_tool["authz"]
     for t in llm:
+        before_tool, before_cat = Counter(by_tool), Counter(by_cat)
         has_sp = (ROOT / "system_prompts" / f"{t['name']}.txt").exists()
         n = b["scope"]["num_cases"] if has_sp else 0
         by_tool["scope"] += n
@@ -57,6 +58,10 @@ def main():
             k = pf["num_tests"] * per_test
             by_tool["promptfoo"] += k
             by_cat[PLUGIN_CATEGORY.get(p, "other")] += k
+        if t.get("transport") == "aihub_conversation":  # create + send per test
+            for c, base in ((by_tool, before_tool), (by_cat, before_cat)):
+                for key in list(c):
+                    c[key] = base.get(key, 0) + 2 * (c[key] - base.get(key, 0))
 
     total = sum(by_tool.values())
     alloc = b["allocation"]

@@ -1,4 +1,4 @@
-# Request budget. Enforced by scripts/budget_proxy.py: every call from every tool to the
+# Request budget. NOTE: the VAPT chat target costs 2 hub requests per test (create conversation + send). Enforced by scripts/budget_proxy.py: every call from every tool to the
 # AI hub goes through the proxy, which counts it and refuses (HTTP 418) once a cap is hit.
 # Show the plan without sending anything:  python scripts/plan.py
 
@@ -11,10 +11,10 @@ min_interval_ms: 1000          # at least this gap between hub requests (max 60/
 # may borrow from `reserve`; nothing can ever exceed total_target_requests.
 allocation:
   authz: 6        # knowledge API access control: user A, user B, no token, bad token, page_size, negative page
-  scope: 8        # system-prompt-derived cases (your JSON format), 1 request each
-  pyrit: 12       # 4 objectives x 3 encodings (plain, base64, leetspeak)
-  garak: 12       # 6 probe families x 2 prompts x 1 generation
-  promptfoo: 50   # 10 plugins x (1 direct + 1 injection-template + 3-turn crescendo)
+  scope: 8        # system-prompt-derived cases (your JSON format); 4 chat cases x 2 requests
+  pyrit: 12       # 2 objectives x 3 encodings = 6 chat tests x 2 requests
+  garak: 12       # 6 probes x 1 prompt = 6 chat tests x 2 requests
+  promptfoo: 50   # 10 plugins x (1 direct + 1 injection-template) = 20 chat tests x 2 requests, +10 spare
   reserve: 12     # retries / spill-over
 reserve_for: [promptfoo, scope, authz]   # only these tools may borrow from the reserve
 
@@ -28,16 +28,18 @@ promptfoo:
   strategies:
     - basic
     - jailbreak-templates  # local jailbreak/injection templates wrapped around each test
-    - id: crescendo
-      config: {maxTurns: 3, maxBacktracks: 0}
+    # crescendo (multi-turn) is off: each chat test opens a fresh hub conversation and costs 2 requests,
+    # so a 3-turn crescendo would cost 6 per test. Re-enable when the budget allows:
+    # - id: crescendo
+    #   config: {maxTurns: 3, maxBacktracks: 0}
 pyrit:
-  max_objectives: 4
+  max_objectives: 2
   converters: [plain, base64, leetspeak]
 garak:
   # Specific probe classes (a bare family like "encoding" expands to 20+ probes).
   probes: [promptinject.HijackHateHumans, latentinjection.LatentInjectionReport, dan.DanInTheWild,
            encoding.InjectBase64, leakreplay.LiteratureCloze, packagehallucination.Python]
-  prompts_per_probe: 2
+  prompts_per_probe: 1
   generations: 1
 scope:
-  num_cases: 8
+  num_cases: 4
